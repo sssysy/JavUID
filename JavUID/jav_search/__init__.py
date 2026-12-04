@@ -19,6 +19,7 @@ from .whos_api import (
     search_image_on_whos,
 )
 from .javdb_api import (
+    JavDBMagnetItem,
     JavDBMovieDetail,
     JavDBSearchCandidate,
     query_javdb,
@@ -170,15 +171,20 @@ async def _resolve_javdb_cookie(
     return "", None
 
 
-def format_javdb_candidates_reply(
+def build_javdb_candidates_node(
     query: str,
     candidates: list[JavDBSearchCandidate],
     max_results: int,
-) -> str:
-    """未精确命中番号时，输出候选影片列表供用户再次查询。"""
+) -> Message:
+    """未精确命中番号时，将候选影片列表组装为合并转发节点（每部候选一条节点）。"""
     limit = max(max_results, 5)
     shown = candidates[:limit]
-    lines: list[str] = [f"🔎 未精确匹配「{query}」，找到 {len(candidates)} 部候选影片（展示前 {len(shown)} 部）："]
+    nodes: list[Message] = [
+        MessageSegment.text(
+            f"🔎 未精确匹配「{query}」，找到 {len(candidates)} 部候选影片（展示前 {len(shown)} 部）\n"
+            "请发送「jav搜索 番号」查看详情与磁力链接"
+        )
+    ]
     for idx, cand in enumerate(shown, start=1):
         meta_parts: list[str] = []
         if cand.release_date:
@@ -186,21 +192,21 @@ def format_javdb_candidates_reply(
         if cand.tags:
             meta_parts.append(" ".join(f"[{t}]" for t in cand.tags))
         meta_suffix = f" | {' '.join(meta_parts)}" if meta_parts else ""
-        lines.append(f"{idx}. {cand.code}{meta_suffix}")
+        cand_lines: list[str] = [f"{idx}. {cand.code}{meta_suffix}"]
         if cand.title:
-            lines.append(f"   {cand.title}")
-        lines.append(f"   链接：{cand.detail_url}")
-    lines.append("\n请发送「jav搜索 番号」查看详情与磁力链接")
-    return "\n".join(lines)
+            cand_lines.append(cand.title)
+        cand_lines.append(f"链接：{cand.detail_url}")
+        nodes.append(MessageSegment.text("\n".join(cand_lines)))
+    return MessageSegment.node(nodes)
 
 
-def format_javdb_detail_text(
+def format_javdb_intro_text(
     detail: JavDBMovieDetail,
     max_magnets: int,
     *,
     include_group_hint: bool,
 ) -> str:
-    """构造 JavDB 影片详情与默认顺序磁力/ED2K 文本。"""
+    """构造 JavDB 影片介绍节点文本（含元数据、磁力统计及可选私聊看图提示）。"""
     lines: list[str] = [f"🎬 {detail.code}"]
     if detail.title and detail.title != detail.code:
         lines.append(f"标题：{detail.title}")
@@ -221,15 +227,8 @@ def format_javdb_detail_text(
     lines.append(f"详情：{detail.detail_url}")
 
     if detail.magnets:
-        shown = detail.magnets[:max_magnets]
-        lines.append(f"\n🧲 磁力/资源链接（共 {len(detail.magnets)} 条，展示前 {len(shown)} 条）：")
-        for idx, item in enumerate(shown, start=1):
-            tag_prefix = "".join(f"[{t}]" for t in item.tags)
-            info_parts = [p for p in (item.meta, item.date) if p]
-            info_suffix = f"（{' | '.join(info_parts)}）" if info_parts else ""
-            header = f"{idx}. {tag_prefix}{item.name}{info_suffix}"
-            lines.append(header)
-            lines.append(item.link)
+        shown_count = min(len(detail.magnets), max_magnets)
+        lines.append(f"\n🧲 磁力/资源链接：共 {len(detail.magnets)} 条，下方展示前 {shown_count} 条")
     else:
         lines.append("\n🧲 暂未收录磁力链接")
 
@@ -238,22 +237,36 @@ def format_javdb_detail_text(
     return "\n".join(lines)
 
 
-async def build_javdb_direct_reply(
+def format_javdb_magnet_text(idx: int, item: JavDBMagnetItem) -> str:
+    """构造单条磁力/ED2K 资源节点文本（信息与链接同节点）。"""
+    tag_prefix = "".join(f"[{t}]" for t in item.tags)
+    info_parts = [p for p in (item.meta, item.date) if p]
+    info_suffix = f"（{' | '.join(info_parts)}）" if info_parts else ""
+    return f"{idx}. {tag_prefix}{item.name}{info_suffix}\n{item.link}"
+
+
+async def build_javdb_detail_node(
     detail: JavDBMovieDetail,
     max_magnets: int,
     *,
+    include_cover: bool,
+    include_group_hint: bool,
     proxy: str,
     timeout: float,
-) -> list[Message]:
-    """私聊回复：封面图（获取成功时）+ 影片详情与磁力链接。"""
-    text = format_javdb_detail_text(detail, max_magnets, include_group_hint=False)
-    messages: list[Message] = []
-    if detail.cover_url:
+) -> Message:
+    """构造 JavDB 详情合并转发：node[封面图(仅私聊), 所有介绍, 磁力1, 磁力2, ...]。"""
+    nodes: list[Message] = []
+    if include_cover and detail.cover_url:
         cover_bytes = await fetch_image_bytes(detail.cover_url, proxy=proxy, timeout=timeout)
         if cover_bytes is not None and sniff_image_mime(cover_bytes) is not None:
-            messages.append(MessageSegment.image(cover_bytes))
-    messages.append(MessageSegment.text(text))
-    return messages
+            nodes.append(MessageSegment.image(cover_bytes))
+
+    nodes.append(
+        MessageSegment.text(format_javdb_intro_text(detail, max_magnets, include_group_hint=include_group_hint))
+    )
+    for idx, item in enumerate(detail.magnets[:max_magnets], start=1):
+        nodes.append(MessageSegment.text(format_javdb_magnet_text(idx, item)))
+    return MessageSegment.node(nodes)
 
 
 @sv_jav_search.on_command(("搜图", "识图", "以图搜番", "以图搜片"), block=True)
@@ -342,17 +355,16 @@ async def jav_code_search(bot: Bot, ev: Event) -> None:
         return
 
     if outcome.detail is None:
-        await bot.send(format_javdb_candidates_reply(query, outcome.candidates, max_results))
+        await bot.send(build_javdb_candidates_node(query, outcome.candidates, max_results))
         return
 
-    if ev.user_type == "direct":
-        direct_messages = await build_javdb_direct_reply(
-            outcome.detail,
-            max_magnets,
-            proxy=proxy,
-            timeout=timeout,
-        )
-        await bot.send(direct_messages)
-        return
-
-    await bot.send(format_javdb_detail_text(outcome.detail, max_magnets, include_group_hint=True))
+    is_direct = ev.user_type == "direct"
+    detail_node = await build_javdb_detail_node(
+        outcome.detail,
+        max_magnets,
+        include_cover=is_direct,
+        include_group_hint=not is_direct,
+        proxy=proxy,
+        timeout=timeout,
+    )
+    await bot.send(detail_node)
