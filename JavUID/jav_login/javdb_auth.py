@@ -140,15 +140,47 @@ def _extract_csrf_token(html: str) -> str:
     return ""
 
 
+_PROFILE_IGNORED_LABELS = frozenset(
+    {
+        "個人信息",
+        "个人信息",
+        "個人中心",
+        "个人中心",
+        "個人資料",
+        "个人资料",
+        "我的帳戶",
+        "我的账户",
+        "會員中心",
+        "会员中心",
+        "帳戶設定",
+        "账户设置",
+        "profile",
+        "my account",
+    }
+)
+
+
 def _extract_profile_account(html: str, fallback: str) -> str:
+    """从 /users/profile 提取真实用户名/邮箱并脱敏；若无明确账号节点则回退至 fallback。"""
+    cleaned_fallback = fallback.strip()
+    if cleaned_fallback and cleaned_fallback != "Cookie账号":
+        return mask_account(cleaned_fallback)
+
     soup = BeautifulSoup(html, "html.parser")
-    for sel in (".user-name", ".navbar-item .username", "h2.title", "h3.title"):
+    for sel in (".user-name", ".navbar-item .username", 'a[href="/users/profile"]'):
         node = soup.select_one(sel)
-        if node is not None:
-            text = " ".join(node.get_text(" ", strip=True).split())
-            if text and len(text) <= 40 and "JavDB" not in text:
-                return mask_account(text)
-    return mask_account(fallback)
+        if node is None:
+            continue
+        text = " ".join(node.get_text(" ", strip=True).split())
+        if text and len(text) <= 40 and "JavDB" not in text and text.lower() not in _PROFILE_IGNORED_LABELS:
+            return mask_account(text)
+    for sel in ('input[name="user[username]"]', 'input[name="username"]', 'input[name="email"]'):
+        inp = soup.select_one(sel)
+        if isinstance(inp, Tag) and "value" in inp.attrs:
+            val = inp.attrs["value"]
+            if isinstance(val, str) and val.strip():
+                return mask_account(val)
+    return cleaned_fallback or "JavDB用户"
 
 
 def _decode_signin_error(payload: dict[str, object]) -> str:

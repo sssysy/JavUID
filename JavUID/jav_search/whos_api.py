@@ -308,6 +308,14 @@ async def fetch_image_bytes(
     return resp.content
 
 
+def _format_http_error(resp: httpx.Response, action: str) -> str:
+    if resp.status_code == 403:
+        cf_mitigated = resp.headers["cf-mitigated"] if "cf-mitigated" in resp.headers else ""
+        if cf_mitigated or "Just a moment" in resp.text or "challenges.cloudflare.com" in resp.text:
+            return "访问 whos.tv 触发 Cloudflare 质询拦截（HTTP 403），请在插件配置中更换干净的代理节点"
+    return f"{action}失败（HTTP {resp.status_code}）"
+
+
 async def search_image_on_whos(
     image_bytes: bytes,
     *,
@@ -330,7 +338,7 @@ async def search_image_on_whos(
                 headers=json_headers,
             )
             if up_resp.status_code != 200:
-                return f"图片上传失败（HTTP {up_resp.status_code}）"
+                return _format_http_error(up_resp, "图片上传")
             up_payload = _decode_json_object(up_resp)
             if isinstance(up_payload, str):
                 return up_payload
@@ -347,7 +355,7 @@ async def search_image_on_whos(
                 headers=json_headers,
             )
             if search_resp.status_code != 200:
-                return f"发起搜图失败（HTTP {search_resp.status_code}）"
+                return _format_http_error(search_resp, "发起搜图")
             search_payload = _decode_json_object(search_resp)
             if isinstance(search_payload, str):
                 return search_payload
@@ -361,7 +369,7 @@ async def search_image_on_whos(
                 result_url = urljoin(WHOS_BASE_URL, raw_url.strip())
                 page_resp = await client.get(result_url)
                 if page_resp.status_code != 200:
-                    return f"拉取搜图结果页失败（HTTP {page_resp.status_code}）"
+                    return _format_http_error(page_resp, "拉取搜图结果页")
                 return parse_search_result_html(page_resp.text, result_url)
 
             # 分支 B：异步任务轮询 /search-info/{id}
@@ -378,7 +386,7 @@ async def search_image_on_whos(
                         headers={"Accept": "application/json", "Referer": f"{WHOS_BASE_URL}/"},
                     )
                     if poll_resp.status_code != 200:
-                        return f"轮询搜图状态失败（HTTP {poll_resp.status_code}）"
+                        return _format_http_error(poll_resp, "轮询搜图状态")
                     poll_payload = _decode_json_object(poll_resp)
                     if isinstance(poll_payload, str):
                         return poll_payload
