@@ -101,4 +101,10 @@ CONFIG_DEFAULT: Dict[str, GSC] = {
         desc="发起解析的用户本人未登录 PikPak 时，是否回退共用数据库中已保存的有效 PikPak 账号",
         data=False,
     ),
+    "pikpak_webapp_player": GsBoolConfig(
+        title="通过 WebApp 地址在线观看磁力",
+        desc="开启后启用内置在线播放页（复用 login_url 地址），解析结果仅发送播放页链接；"
+        "关闭时直接发送 PikPak 原始直链",
+        data=False,
+    ),
 }

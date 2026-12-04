@@ -9,6 +9,7 @@ from gsuid_core.logger import logger
 from gsuid_core.models import Event, Message
 from gsuid_core.segment import MessageSegment
 
+from . import player_router
 from .pikpak_drive import (
     PikPakResolvedFile,
     PikPakCollectedFile,
@@ -23,10 +24,14 @@ from ..utils.render import (
     order_files_by_tree,
     render_pikpak_dir_image,
 )
+from .player_router import create_play_session, is_webapp_player_enabled
 from ..jav_config.jav_config import JAV_CONFIG
 from ..jav_login.login_cache import TimedLoginCache
 from ..utils.database.models import PikPakUser
 from ..jav_login.pikpak_service import ensure_pikpak_session
+
+# 纯副作用引用：确保加载 jav_pikpak 时向共享 FastAPI app 注册播放页路由
+_ = player_router
 
 sv_pikpak_parse = SV("JavPikPak解析", pm=6, area="ALL")
 
@@ -205,13 +210,49 @@ def _format_links_nodes(
     return nodes
 
 
+def _format_webapp_play_text(
+    *,
+    files: list[tuple[int, PikPakResolvedFile]],
+    play_url: str,
+    is_configured: bool,
+    warnings: list[str],
+    deleted_temp: bool = False,
+) -> str:
+    header = "[JavUID] PikPak 解析完成（已自动清理临时目录）" if deleted_temp else "[JavUID] PikPak 解析完成"
+    lines = [header]
+    if len(files) == 1:
+        _, item = files[0]
+        lines.append(f"文件：{item.name}（{format_file_size(item.size)}）")
+    else:
+        lines.append(f"已选 {len(files)} 个文件")
+    lines.append(f"在线观看：{play_url}")
+    if not is_configured:
+        lines.append("（当前未配置 login_url，外网访问请在控制台填写 WebApp 反代域名）")
+    if warnings:
+        lines.append("部分提示：\n" + "\n".join(f"- {w}" for w in warnings[:3]))
+    return "\n".join(lines)
+
+
 async def _send_direct_links(
     bot: Bot,
     *,
     files: list[tuple[int, PikPakResolvedFile]],
     warnings: list[str],
     deleted_temp: bool = False,
+    at_sender: bool = False,
 ) -> None:
+    if is_webapp_player_enabled():
+        _, play_url, is_configured = create_play_session(files)
+        text = _format_webapp_play_text(
+            files=files,
+            play_url=play_url,
+            is_configured=is_configured,
+            warnings=warnings,
+            deleted_temp=deleted_temp,
+        )
+        await bot.send(text, at_sender=at_sender)
+        return
+
     nodes = _format_links_nodes(
         files=files,
         warnings=warnings,
@@ -373,6 +414,7 @@ async def jav_pikpak_parse_cmd(bot: Bot, ev: Event) -> None:
             files=[(1, resolved_files[0])],
             warnings=warnings,
             deleted_temp=deleted_temp,
+            at_sender=at_sender,
         )
         return
 
@@ -437,6 +479,7 @@ async def jav_pikpak_fetch_cmd(bot: Bot, ev: Event) -> None:
         bot,
         files=numbered_resolved,
         warnings=warnings,
+        at_sender=at_sender,
     )
 
 

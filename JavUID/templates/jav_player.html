@@ -1,0 +1,1191 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="referrer" content="no-referrer">
+  <title>JavUID 解析结果</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      min-height: 100%;
+      background: #111318;
+      color: #e2e2e9;
+      font-family: "Roboto", "Noto Sans SC", -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+      font-size: 14px;
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* MD3 Dark Tonal Palette */
+    .md3-app {
+      --md-surface: #111318;
+      --md-surface-low: #191c20;
+      --md-surface-container: #1d2024;
+      --md-surface-high: #282a2f;
+      --md-surface-highest: #33353a;
+
+      --md-primary: #adc6ff;
+      --md-on-primary: #0f2f60;
+      --md-primary-container: #2b4678;
+      --md-on-primary-container: #d8e2ff;
+
+      --md-secondary-container: #3e4759;
+      --md-on-secondary-container: #dae2f9;
+
+      --md-on-surface: #e2e2e9;
+      --md-on-surface-variant: #c4c6d0;
+      --md-outline: #8e9099;
+      --md-outline-variant: #44474f;
+      --md-error: #ffb4ab;
+
+      min-height: 100vh;
+      background: var(--md-surface);
+      color: var(--md-on-surface);
+      padding: 20px 20px 32px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+
+    .shell {
+      width: 100%;
+      max-width: 1120px;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+    }
+    .shell.single {
+      max-width: 880px;
+    }
+
+    /* MD3 Top App Bar */
+    .app-bar {
+      height: 56px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 12px;
+      padding: 0 2px;
+    }
+    .app-title {
+      font-size: 20px;
+      font-weight: 500;
+      letter-spacing: -0.01em;
+      color: var(--md-on-surface);
+    }
+    .gh-link {
+      width: 40px;
+      height: 40px;
+      border-radius: 9999px;
+      color: var(--md-on-surface-variant);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      text-decoration: none;
+      transition: background 0.14s, color 0.14s;
+    }
+    .gh-link:hover {
+      background: rgba(226, 226, 233, 0.1);
+      color: var(--md-on-surface);
+    }
+
+    /* 手机竖屏：播放器上方无边框药丸下拉框 */
+    .mobile-picker {
+      display: none;
+      position: relative;
+      margin-bottom: 14px;
+    }
+    .picker-trigger {
+      width: 100%;
+      min-height: 48px;
+      padding: 8px 16px 8px 12px;
+      border-radius: 9999px;
+      border: none;
+      background: var(--md-surface-container);
+      color: var(--md-on-surface);
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      cursor: pointer;
+      text-align: left;
+      transition: background 0.14s;
+    }
+    .picker-trigger:hover,
+    .picker-trigger[aria-expanded="true"] {
+      background: var(--md-surface-high);
+    }
+    .picker-badge {
+      min-width: 26px;
+      height: 26px;
+      padding: 0 7px;
+      border-radius: 9999px;
+      background: var(--md-primary-container);
+      color: var(--md-on-primary-container);
+      font-size: 12px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .picker-text {
+      min-width: 0;
+      flex: 1;
+    }
+    .picker-name {
+      font-size: 14px;
+      font-weight: 500;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .picker-count {
+      font-size: 12px;
+      color: var(--md-on-surface-variant);
+    }
+    .picker-chevron {
+      color: var(--md-on-surface-variant);
+      flex-shrink: 0;
+      transition: transform 0.2s cubic-bezier(0.2, 0, 0, 1), color 0.16s ease;
+    }
+    .picker-trigger[aria-expanded="true"] .picker-chevron {
+      transform: rotate(180deg);
+      color: var(--md-primary);
+    }
+    .picker-menu {
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: calc(100% + 8px);
+      max-height: 300px;
+      overflow-y: auto;
+      padding: 6px;
+      border-radius: 24px;
+      background: var(--md-surface-high);
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.52);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      z-index: 40;
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+      transform-origin: top center;
+      transform: translateY(-8px) scale(0.96);
+      transition:
+        opacity 0.2s cubic-bezier(0.2, 0, 0, 1),
+        transform 0.22s cubic-bezier(0.2, 0, 0, 1),
+        visibility 0.22s;
+    }
+    .picker-menu.open {
+      opacity: 1;
+      visibility: visible;
+      pointer-events: auto;
+      transform: translateY(0) scale(1);
+    }
+
+    /* 主网格：电脑横屏右侧文件列表 */
+    .layout {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 296px;
+      gap: 20px;
+      align-items: start;
+    }
+    .layout.single {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    @media (max-width: 880px) {
+      .md3-app { padding: 12px 12px 28px; }
+      .layout { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+      .playlist-panel { display: none !important; }
+      .mobile-picker.has-multi { display: block; }
+    }
+
+    .main-col {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      min-width: 0;
+    }
+
+    /* MD3 Extra-Large Shape (24px) 视频舞台 */
+    .video-stage {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      border-radius: 24px;
+      overflow: hidden;
+      background: #08090c;
+    }
+    .art-mount {
+      width: 100%;
+      height: 100%;
+    }
+    .fallback-video {
+      width: 100%;
+      height: 100%;
+      background: #000;
+      display: none;
+    }
+    @media (max-width: 600px) {
+      .video-stage, .file-stage { border-radius: 16px; }
+    }
+
+    /* 非视频文件展示卡片 */
+    .file-stage {
+      width: 100%;
+      min-height: 360px;
+      padding: 44px 24px;
+      border-radius: 24px;
+      background: var(--md-surface-container);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      gap: 16px;
+    }
+    .file-logo {
+      position: relative;
+      width: 72px;
+      height: 72px;
+      border-radius: 22px;
+      background: var(--md-primary-container);
+      color: var(--md-on-primary-container);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .file-ext-tag {
+      position: absolute;
+      bottom: -6px;
+      padding: 2px 8px;
+      border-radius: 9999px;
+      background: var(--md-primary);
+      color: var(--md-on-primary);
+      font-size: 10.5px;
+      font-weight: 700;
+      letter-spacing: 0.4px;
+      text-transform: uppercase;
+    }
+    .file-stage-name {
+      max-width: 540px;
+      font-size: 19px;
+      font-weight: 500;
+      color: var(--md-on-surface);
+      word-break: break-all;
+      margin-top: 4px;
+    }
+    .file-stage-meta {
+      font-size: 13px;
+      color: var(--md-on-surface-variant);
+      margin-top: -8px;
+    }
+    .file-stage-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      margin-top: 6px;
+    }
+
+    /* 视频下方标题与 MD3 无边框药丸动作条 */
+    .meta-block {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      padding: 2px 4px;
+    }
+    .video-title {
+      font-size: 20px;
+      font-weight: 500;
+      letter-spacing: -0.01em;
+      color: var(--md-on-surface);
+      word-break: break-all;
+    }
+    .video-sub {
+      margin-top: 4px;
+      font-size: 13px;
+      color: var(--md-on-surface-variant);
+    }
+
+    .action-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+    .md-btn {
+      height: 40px;
+      padding: 0 20px;
+      border-radius: 9999px;
+      border: none;
+      font-size: 14px;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      cursor: pointer;
+      transition: filter 0.16s ease, background 0.16s ease, transform 0.12s ease;
+      white-space: nowrap;
+      text-decoration: none;
+    }
+    .md-btn:hover { filter: brightness(1.08); }
+    .md-btn:active { transform: scale(0.97); }
+    .md-btn.filled {
+      background: var(--md-primary);
+      color: var(--md-on-primary);
+    }
+    .md-btn.tonal {
+      background: var(--md-secondary-container);
+      color: var(--md-on-secondary-container);
+    }
+    .md-btn.surface {
+      background: var(--md-surface-high);
+      color: var(--md-on-surface);
+    }
+    .md-btn.surface:hover {
+      background: var(--md-surface-highest);
+      filter: none;
+    }
+
+    /* MD3 Menu（药丸选项 + Emphasized 弹出动画） */
+    .menu-wrap { position: relative; }
+    .md-menu {
+      position: absolute;
+      top: calc(100% + 8px);
+      left: 0;
+      min-width: 192px;
+      padding: 6px;
+      border-radius: 20px;
+      background: var(--md-surface-high);
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5);
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      z-index: 30;
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+      transform-origin: top left;
+      transform: translateY(-8px) scale(0.95);
+      transition:
+        opacity 0.18s cubic-bezier(0.2, 0, 0, 1),
+        transform 0.22s cubic-bezier(0.2, 0, 0, 1),
+        visibility 0.22s;
+    }
+    .md-menu.open {
+      opacity: 1;
+      visibility: visible;
+      pointer-events: auto;
+      transform: translateY(0) scale(1);
+    }
+    .md-menu-item {
+      border: none;
+      background: transparent;
+      color: var(--md-on-surface);
+      padding: 9px 14px;
+      border-radius: 9999px;
+      font-size: 13.5px;
+      text-align: left;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      white-space: nowrap;
+      transition: background 0.16s ease, color 0.16s ease, transform 0.12s ease;
+    }
+    .md-menu-item:hover { background: rgba(226, 226, 233, 0.09); }
+    .md-menu-item:active { transform: scale(0.97); }
+    .md-menu-item.active {
+      background: var(--md-primary-container);
+      color: var(--md-on-primary-container);
+      font-weight: 500;
+    }
+    .md-menu-sub {
+      font-size: 12px;
+      color: var(--md-on-surface-variant);
+    }
+
+    /* 仅跨类型切换（视频 <-> 文件卡片）时的轻量淡入 */
+    @keyframes mdFadeIn {
+      from { opacity: 0; }
+      to { opacity: 1; }
+    }
+    .stage-fade {
+      animation: mdFadeIn 0.18s ease both;
+    }
+
+    /* 右侧文件列表（药丸滑动选中指示器） */
+    .playlist-panel {
+      background: var(--md-surface-low);
+      border-radius: 24px;
+      padding: 14px 10px;
+    }
+    .playlist-title {
+      font-size: 14px;
+      font-weight: 500;
+      color: var(--md-on-surface-variant);
+      padding: 2px 12px 10px;
+    }
+    .playlist-list {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      max-height: 500px;
+      overflow-y: auto;
+    }
+    .pl-active-pill {
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: 0;
+      border-radius: 9999px;
+      background: var(--md-primary-container);
+      pointer-events: none;
+      z-index: 0;
+      transition:
+        transform 0.28s cubic-bezier(0.2, 0, 0, 1),
+        height 0.28s cubic-bezier(0.2, 0, 0, 1),
+        opacity 0.16s ease;
+    }
+    .picker-menu .pl-active-pill {
+      left: 6px;
+      right: 6px;
+    }
+    .pl-active-pill.no-anim {
+      transition: none !important;
+    }
+    .pl-row {
+      position: relative;
+      z-index: 1;
+      width: 100%;
+      border: none;
+      background: transparent;
+      border-radius: 9999px;
+      padding: 8px 14px 8px 10px;
+      text-align: left;
+      color: var(--md-on-surface);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      cursor: pointer;
+      transition: background 0.16s ease, color 0.22s ease;
+    }
+    .pl-row:hover { background: rgba(226, 226, 233, 0.07); }
+    .pl-row.active {
+      background: transparent;
+      color: var(--md-on-primary-container);
+    }
+    .pl-row.active:hover { background: transparent; }
+    .pl-icon {
+      width: 32px;
+      height: 32px;
+      border-radius: 9999px;
+      background: rgba(226, 226, 233, 0.07);
+      color: var(--md-on-surface-variant);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      transition: background 0.2s ease, color 0.2s ease;
+    }
+    .pl-row.active .pl-icon {
+      background: rgba(15, 47, 96, 0.35);
+      color: var(--md-on-primary-container);
+    }
+    .pl-info { min-width: 0; flex: 1; }
+    .pl-name {
+      font-size: 13.5px;
+      font-weight: 500;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .pl-size {
+      font-size: 12px;
+      color: var(--md-on-surface-variant);
+      margin-top: 2px;
+    }
+    .pl-row.active .pl-size { color: var(--md-on-primary-container); opacity: 0.85; }
+
+    /* 失效态 */
+    .expired-box {
+      max-width: 400px;
+      margin: 72px auto;
+      padding: 32px 28px;
+      border-radius: 24px;
+      background: var(--md-surface-container);
+      text-align: center;
+    }
+    .expired-icon {
+      width: 48px;
+      height: 48px;
+      border-radius: 9999px;
+      background: rgba(255, 180, 171, 0.14);
+      color: var(--md-error);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      margin-bottom: 14px;
+    }
+    .expired-box h2 { font-size: 18px; font-weight: 500; margin-bottom: 8px; }
+    .expired-box p { font-size: 13.5px; color: var(--md-on-surface-variant); }
+
+    /* 渲染图同款 Footer */
+    .app-footer {
+      margin-top: auto;
+      padding-top: 28px;
+    }
+    .app-footer-inner {
+      padding-top: 14px;
+      border-top: 1px solid rgba(68, 71, 79, 0.55);
+      text-align: center;
+      font-size: 12px;
+      color: var(--md-outline);
+      letter-spacing: 0.2px;
+    }
+
+    /* MD3 Snackbar */
+    .snackbar {
+      position: fixed;
+      left: 50%;
+      bottom: 24px;
+      transform: translateX(-50%) translateY(14px);
+      padding: 12px 18px;
+      border-radius: 12px;
+      background: #e2e2e9;
+      color: #1a1c20;
+      font-size: 13.5px;
+      font-weight: 500;
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.18s, transform 0.18s;
+      z-index: 1200;
+      max-width: min(92vw, 480px);
+    }
+    .snackbar.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <div class="md3-app">
+    <div id="appShell" class="shell{% if expired or initial_items | length <= 1 %} single{% endif %}">
+
+      <!-- MD3 顶栏 -->
+      <header class="app-bar">
+        <div class="app-title">JavUID 解析结果</div>
+        <a
+          class="gh-link"
+          href="https://github.com/sssysy/JavUID"
+          target="_blank"
+          rel="noopener noreferrer"
+          title="GitHub · sssysy/JavUID"
+          aria-label="GitHub"
+        >
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.02 10.02 0 0 0 22 12.017C22 6.484 17.522 2 12 2z"/>
+          </svg>
+        </a>
+      </header>
+
+      {% if expired %}
+      <div class="expired-box">
+        <div class="expired-icon">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="10"/>
+            <line x1="12" y1="8" x2="12" y2="12"/>
+            <line x1="12" y1="16" x2="12.01" y2="16"/>
+          </svg>
+        </div>
+        <h2>链接已失效</h2>
+        <p>请回到聊天重新获取播放链接</p>
+      </div>
+      {% else %}
+      <div id="playerView">
+        <!-- 手机竖屏：播放器上方无边框药丸下拉框 -->
+        <div id="mobilePicker" class="mobile-picker{% if initial_items | length > 1 %} has-multi{% endif %}">
+          <button id="pickerTrigger" class="picker-trigger" type="button" aria-expanded="false">
+            <span id="pickerBadge" class="picker-badge">1</span>
+            <div class="picker-text">
+              <div id="pickerName" class="picker-name"></div>
+              <div id="pickerCount" class="picker-count"></div>
+            </div>
+            <svg class="picker-chevron" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <polyline points="6 9 12 15 18 9"/>
+            </svg>
+          </button>
+          <div id="pickerMenu" class="picker-menu"></div>
+        </div>
+
+        <div id="layout" class="layout{% if initial_items | length <= 1 %} single{% endif %}">
+          <div class="main-col">
+
+            <!-- 视图 A：视频播放器 -->
+            <div id="videoStage" class="video-stage">
+              <div id="artMount" class="art-mount"></div>
+              <video id="fallbackVideo" class="fallback-video" controls playsinline referrerpolicy="no-referrer"></video>
+            </div>
+
+            <!-- 视图 A 附属：视频标题 + 动作行 -->
+            <div id="videoMetaBlock" class="meta-block">
+              <div>
+                <h1 id="videoTitle" class="video-title"></h1>
+                <div id="videoSub" class="video-sub"></div>
+              </div>
+
+              <div class="action-bar">
+                <a id="downloadBtn" class="md-btn filled" href="#" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                    <polyline points="7 10 12 15 17 10"/>
+                    <line x1="12" y1="15" x2="12" y2="3"/>
+                  </svg>
+                  下载
+                </a>
+
+                <button id="copyBtn" class="md-btn tonal" type="button">
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <rect x="9" y="9" width="13" height="13" rx="2"/>
+                    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+                  </svg>
+                  复制直链
+                </button>
+
+                <div class="menu-wrap">
+                  <button id="extMenuBtn" class="md-btn surface" type="button">
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                      <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>
+                      <polyline points="15 3 21 3 21 9"/>
+                      <line x1="10" y1="14" x2="21" y2="3"/>
+                    </svg>
+                    外部播放器
+                  </button>
+                  <div id="extMenu" class="md-menu">
+                    <button type="button" class="md-menu-item" data-ext="potplayer"><span>PotPlayer</span><span class="md-menu-sub">Win</span></button>
+                    <button type="button" class="md-menu-item" data-ext="iina"><span>IINA</span><span class="md-menu-sub">macOS</span></button>
+                    <button type="button" class="md-menu-item" data-ext="infuse"><span>Infuse</span><span class="md-menu-sub">iOS / Mac</span></button>
+                    <button type="button" class="md-menu-item" data-ext="nplayer"><span>nPlayer</span><span class="md-menu-sub">移动</span></button>
+                    <button type="button" class="md-menu-item" data-ext="mxplayer"><span>MX Player</span><span class="md-menu-sub">Android</span></button>
+                    <button type="button" class="md-menu-item" data-ext="vlc"><span>VLC</span><span class="md-menu-sub">通用</span></button>
+                  </div>
+                </div>
+
+                <!-- 仅在 CDN 加载失败降级到原生 video 且存在多画质时显示 -->
+                <div id="fallbackQualityWrap" class="menu-wrap hidden">
+                  <button id="fallbackQualityBtn" class="md-btn surface" type="button">清晰度</button>
+                  <div id="fallbackQualityMenu" class="md-menu"></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- 视图 B：非视频文件卡片 -->
+            <div id="fileStage" class="file-stage hidden">
+              <div class="file-logo">
+                <span id="fileLogoIcon"></span>
+                <span id="fileExtTag" class="file-ext-tag">FILE</span>
+              </div>
+              <div id="fileStageName" class="file-stage-name"></div>
+              <div id="fileStageMeta" class="file-stage-meta"></div>
+              <div class="file-stage-actions">
+                <a id="fileDownloadBtn" class="md-btn filled" href="#" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                    <polyline points="7 10 12 15 17 10"/>
+                    <line x1="12" y1="15" x2="12" y2="3"/>
+                  </svg>
+                  下载文件
+                </a>
+                <button id="fileCopyBtn" class="md-btn tonal" type="button">
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <rect x="9" y="9" width="13" height="13" rx="2"/>
+                    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+                  </svg>
+                  复制链接
+                </button>
+              </div>
+            </div>
+
+          </div>
+
+          <!-- 电脑横屏：右侧文件列表 -->
+          <aside id="playlistPanel" class="playlist-panel{% if initial_items | length <= 1 %} hidden{% endif %}">
+            <div class="playlist-title" id="playlistTitle"></div>
+            <div id="playlistList" class="playlist-list"></div>
+          </aside>
+        </div>
+      </div>
+      {% endif %}
+
+      <!-- 渲染图同款 Footer -->
+      <footer class="app-footer">
+        <div class="app-footer-inner">{{ footer_text }}</div>
+      </footer>
+
+    </div>
+  </div>
+
+  <div id="snackbar" class="snackbar"></div>
+
+  {% if not expired %}
+  <script src="https://cdn.jsdelivr.net/npm/artplayer@5.3.0/dist/artplayer.js" defer></script>
+  <script>
+    const INITIAL_ITEMS = {{ initial_items | tojson }};
+    const HLS_CDN_URL = "https://cdn.jsdelivr.net/npm/hls.js@1.5.20/dist/hls.light.min.js";
+
+    window.addEventListener("DOMContentLoaded", () => {
+      if (!Array.isArray(INITIAL_ITEMS) || INITIAL_ITEMS.length === 0) return;
+
+      let curIdx = 0;
+      let curStreamUrl = "";
+      let curStreamLabel = "原画";
+      let artInstance = null;
+      let hlsInstance = null;
+      let hlsLoadPromise = null;
+      let snackTimer = null;
+
+      const videoStage = document.getElementById("videoStage");
+      const artMount = document.getElementById("artMount");
+      const fallbackVideo = document.getElementById("fallbackVideo");
+      const videoMetaBlock = document.getElementById("videoMetaBlock");
+      const fileStage = document.getElementById("fileStage");
+      const pickerTrigger = document.getElementById("pickerTrigger");
+      const pickerMenu = document.getElementById("pickerMenu");
+      const sideList = document.getElementById("playlistList");
+      const extMenuBtn = document.getElementById("extMenuBtn");
+      const extMenu = document.getElementById("extMenu");
+      const fallbackQualityWrap = document.getElementById("fallbackQualityWrap");
+      const fallbackQualityBtn = document.getElementById("fallbackQualityBtn");
+      const fallbackQualityMenu = document.getElementById("fallbackQualityMenu");
+      const snackbar = document.getElementById("snackbar");
+
+      function curItem() { return INITIAL_ITEMS[curIdx]; }
+      function isVideo(entry) { return entry.kind === "video"; }
+
+      function showSnack(text) {
+        snackbar.textContent = text;
+        snackbar.classList.add("show");
+        clearTimeout(snackTimer);
+        snackTimer = setTimeout(() => snackbar.classList.remove("show"), 2200);
+      }
+
+      function closeMenus() {
+        extMenu.classList.remove("open");
+        fallbackQualityMenu.classList.remove("open");
+        pickerMenu.classList.remove("open");
+        pickerTrigger.setAttribute("aria-expanded", "false");
+      }
+
+      function fadeInEl(el) {
+        el.classList.remove("stage-fade");
+        void el.offsetWidth;
+        el.classList.add("stage-fade");
+      }
+
+      function fileIconSvg(kind, size) {
+        if (kind === "video") {
+          return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.14v14l11-7-11-7z"/></svg>`;
+        }
+        if (kind === "image") {
+          return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>`;
+        }
+        if (kind === "audio") {
+          return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>`;
+        }
+        if (kind === "archive") {
+          return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8"/><line x1="10" y1="12" x2="14" y2="12"/></svg>`;
+        }
+        return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>`;
+      }
+
+      function loadHlsLibrary() {
+        if (window.Hls) return Promise.resolve(window.Hls);
+        if (hlsLoadPromise) return hlsLoadPromise;
+        hlsLoadPromise = new Promise((resolve) => {
+          const script = document.createElement("script");
+          script.src = HLS_CDN_URL;
+          script.async = true;
+          script.onload = () => resolve(window.Hls || null);
+          script.onerror = () => resolve(null);
+          document.head.appendChild(script);
+        });
+        return hlsLoadPromise;
+      }
+
+      function destroyHls() {
+        if (hlsInstance) {
+          hlsInstance.destroy();
+          hlsInstance = null;
+        }
+      }
+
+      function destroyPlayer() {
+        destroyHls();
+        if (artInstance) {
+          artInstance.destroy(false);
+          artInstance = null;
+        }
+        artMount.innerHTML = "";
+        fallbackVideo.pause();
+        fallbackVideo.removeAttribute("src");
+        fallbackVideo.load();
+        fallbackVideo.style.display = "none";
+        fallbackQualityWrap.classList.add("hidden");
+      }
+
+      function attachHlsToVideo(videoEl, url, art) {
+        destroyHls();
+        if (videoEl.canPlayType("application/vnd.apple.mpegurl")) {
+          videoEl.src = url;
+          return;
+        }
+        loadHlsLibrary().then((HlsLib) => {
+          if (HlsLib && HlsLib.isSupported()) {
+            const hls = new HlsLib();
+            hls.loadSource(url);
+            hls.attachMedia(videoEl);
+            hlsInstance = hls;
+            if (art) {
+              art.once("destroy", () => {
+                if (hlsInstance === hls) {
+                  hls.destroy();
+                  hlsInstance = null;
+                }
+              });
+            }
+          } else {
+            videoEl.src = url;
+          }
+        });
+      }
+
+      function formatMetaLine(entry, qualityLabel) {
+        const parts = [entry.size_text];
+        if (qualityLabel) parts.push(qualityLabel);
+        if (entry.expire_text) parts.push(`${entry.expire_text} 过期`);
+        return parts.join(" · ");
+      }
+
+      function mountVideoPlayer(entry) {
+        destroyPlayer();
+        const qualities = Array.isArray(entry.qualities) && entry.qualities.length > 0
+          ? entry.qualities
+          : [{ label: "原画", url: entry.download_url, is_hls: false, is_origin: true }];
+        const first = qualities[0];
+        curStreamUrl = first.url;
+        curStreamLabel = first.label;
+        document.getElementById("videoSub").textContent = formatMetaLine(entry, curStreamLabel);
+
+        if (typeof window.Artplayer === "function") {
+          artMount.style.display = "block";
+          const qualityOptions = qualities.map((q, idx) => ({
+            default: idx === 0,
+            html: q.label,
+            url: q.url,
+          }));
+          artInstance = new window.Artplayer({
+            container: artMount,
+            url: first.url,
+            type: first.is_hls ? "m3u8" : "",
+            theme: "#adc6ff",
+            lang: "zh-cn",
+            volume: 0.85,
+            autoplay: false,
+            playsInline: true,
+            setting: true,
+            playbackRate: true,
+            aspectRatio: true,
+            pip: true,
+            fullscreen: true,
+            fullscreenWeb: true,
+            hotkey: true,
+            mutex: true,
+            fastForward: true,
+            lock: true,
+            autoOrientation: true,
+            quality: qualityOptions.length > 1 ? qualityOptions : [],
+            customType: {
+              m3u8: (videoEl, url, art) => attachHlsToVideo(videoEl, url, art),
+            },
+          });
+          if (artInstance.video) {
+            artInstance.video.setAttribute("referrerpolicy", "no-referrer");
+          }
+          artInstance.on("video:loadedmetadata", () => {
+            if (artInstance && artInstance.video) {
+              artInstance.video.setAttribute("referrerpolicy", "no-referrer");
+            }
+          });
+          artInstance.on("url", (newUrl) => {
+            curStreamUrl = newUrl;
+            const matched = qualities.find((q) => q.url === newUrl);
+            if (matched) {
+              curStreamLabel = matched.label;
+              document.getElementById("videoSub").textContent = formatMetaLine(entry, curStreamLabel);
+            }
+          });
+          return;
+        }
+
+        /* CDN 不可用时自动降级到原生 HTML5 video */
+        artMount.style.display = "none";
+        fallbackVideo.style.display = "block";
+        if (first.is_hls) {
+          attachHlsToVideo(fallbackVideo, first.url, null);
+        } else {
+          fallbackVideo.src = first.url;
+        }
+        if (qualities.length > 1) {
+          fallbackQualityWrap.classList.remove("hidden");
+          fallbackQualityBtn.textContent = first.label;
+          fallbackQualityMenu.innerHTML = "";
+          qualities.forEach((q, idx) => {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "md-menu-item" + (idx === 0 ? " active" : "");
+            btn.textContent = q.label;
+            btn.addEventListener("click", () => {
+              const savedTime = fallbackVideo.currentTime || 0;
+              const wasPlaying = !fallbackVideo.paused;
+              curStreamUrl = q.url;
+              curStreamLabel = q.label;
+              fallbackQualityBtn.textContent = q.label;
+              document.getElementById("videoSub").textContent = formatMetaLine(entry, curStreamLabel);
+              fallbackQualityMenu.querySelectorAll(".md-menu-item").forEach((x) => x.classList.toggle("active", x === btn));
+              closeMenus();
+              if (q.is_hls) {
+                attachHlsToVideo(fallbackVideo, q.url, null);
+              } else {
+                destroyHls();
+                fallbackVideo.src = q.url;
+              }
+              fallbackVideo.addEventListener("loadedmetadata", () => {
+                if (savedTime > 0) fallbackVideo.currentTime = savedTime;
+                if (wasPlaying) fallbackVideo.play().catch(() => {});
+              }, { once: true });
+            });
+            fallbackQualityMenu.appendChild(btn);
+          });
+        }
+      }
+
+      function moveActivePill(container, animate) {
+        const pill = container.querySelector(".pl-active-pill");
+        const activeRow = container.querySelector(".pl-row.active");
+        if (!pill || !activeRow || activeRow.offsetHeight === 0) return;
+        if (!animate) pill.classList.add("no-anim");
+        pill.style.height = `${activeRow.offsetHeight}px`;
+        pill.style.transform = `translateY(${activeRow.offsetTop}px)`;
+        if (!animate) {
+          void pill.offsetWidth;
+          pill.classList.remove("no-anim");
+        }
+      }
+
+      function syncActiveRows(animate) {
+        [sideList, pickerMenu].forEach((box) => {
+          box.querySelectorAll(".pl-row").forEach((row, i) => {
+            row.classList.toggle("active", i === curIdx);
+          });
+          moveActivePill(box, animate);
+        });
+      }
+
+      function renderView(entry) {
+        const vid = isVideo(entry);
+        videoStage.classList.toggle("hidden", !vid);
+        videoMetaBlock.classList.toggle("hidden", !vid);
+        fileStage.classList.toggle("hidden", vid);
+
+        document.getElementById("pickerBadge").textContent = String(entry.num);
+        document.getElementById("pickerName").textContent = entry.name;
+        document.getElementById("pickerCount").textContent = `共 ${INITIAL_ITEMS.length} 个文件 · ${entry.size_text}`;
+
+        if (vid) {
+          document.getElementById("videoTitle").textContent = entry.name;
+          const dlBtn = document.getElementById("downloadBtn");
+          dlBtn.href = entry.download_url;
+          dlBtn.setAttribute("download", entry.name);
+          mountVideoPlayer(entry);
+        } else {
+          destroyPlayer();
+          curStreamUrl = entry.download_url;
+          curStreamLabel = "";
+          document.getElementById("fileLogoIcon").innerHTML = fileIconSvg(entry.kind, 32);
+          document.getElementById("fileExtTag").textContent = entry.ext || "FILE";
+          document.getElementById("fileStageName").textContent = entry.name;
+          document.getElementById("fileStageMeta").textContent = formatMetaLine(entry, "");
+          const fDlBtn = document.getElementById("fileDownloadBtn");
+          fDlBtn.href = entry.download_url;
+          fDlBtn.setAttribute("download", entry.name);
+        }
+      }
+
+      function selectItem(idx) {
+        const prevWasVideo = isVideo(curItem());
+        curIdx = idx;
+        const nextEntry = curItem();
+        const nowIsVideo = isVideo(nextEntry);
+
+        syncActiveRows(true);
+        renderView(nextEntry);
+
+        if (pickerMenu.classList.contains("open")) {
+          setTimeout(closeMenus, 150);
+        } else {
+          closeMenus();
+        }
+
+        if (prevWasVideo !== nowIsVideo) {
+          if (nowIsVideo) {
+            fadeInEl(videoStage);
+            fadeInEl(videoMetaBlock);
+          } else {
+            fadeInEl(fileStage);
+          }
+        }
+      }
+
+      function buildRowButton(entry, idx) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "pl-row" + (idx === curIdx ? " active" : "");
+
+        const iconSpan = document.createElement("span");
+        iconSpan.className = "pl-icon";
+        iconSpan.innerHTML = fileIconSvg(entry.kind, 15);
+
+        const infoDiv = document.createElement("div");
+        infoDiv.className = "pl-info";
+
+        const nameDiv = document.createElement("div");
+        nameDiv.className = "pl-name";
+        nameDiv.textContent = `${entry.num}. ${entry.name}`;
+
+        const sizeDiv = document.createElement("div");
+        sizeDiv.className = "pl-size";
+        sizeDiv.textContent = `${entry.size_text} · ${entry.ext || "FILE"}`;
+
+        infoDiv.appendChild(nameDiv);
+        infoDiv.appendChild(sizeDiv);
+        btn.appendChild(iconSpan);
+        btn.appendChild(infoDiv);
+
+        btn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          selectItem(idx);
+        });
+        return btn;
+      }
+
+      function renderFileLists() {
+        document.getElementById("playlistTitle").textContent = `文件 (${INITIAL_ITEMS.length})`;
+        [sideList, pickerMenu].forEach((box) => {
+          box.innerHTML = "";
+          const pill = document.createElement("div");
+          pill.className = "pl-active-pill no-anim";
+          box.appendChild(pill);
+          INITIAL_ITEMS.forEach((entry, idx) => {
+            box.appendChild(buildRowButton(entry, idx));
+          });
+        });
+        requestAnimationFrame(() => syncActiveRows(false));
+      }
+
+      async function copyToClipboard(text) {
+        if (navigator.clipboard && window.isSecureContext) {
+          try {
+            await navigator.clipboard.writeText(text);
+            showSnack("已复制直链");
+            return;
+          } catch {}
+        }
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        try {
+          document.execCommand("copy");
+          showSnack("已复制直链");
+        } catch {
+          showSnack("复制失败，请长按下载按钮复制链接");
+        }
+        document.body.removeChild(ta);
+      }
+
+      function buildExternalScheme(player, url, title) {
+        const encoded = encodeURIComponent(url);
+        switch (player) {
+          case "potplayer": return `potplayer://${url}`;
+          case "iina": return `iina://weblink?url=${encoded}`;
+          case "infuse": return `infuse://x-callback-url/play?url=${encoded}`;
+          case "nplayer": return `nplayer-${url}`;
+          case "mxplayer": return `intent:${url}#Intent;package=com.mxtech.videoplayer.ad;S.title=${encodeURIComponent(title)};end`;
+          case "vlc": return `vlc://${url}`;
+          default: return url;
+        }
+      }
+
+      document.getElementById("copyBtn").addEventListener("click", () => copyToClipboard(curItem().download_url));
+      document.getElementById("fileCopyBtn").addEventListener("click", () => copyToClipboard(curItem().download_url));
+
+      extMenuBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const open = extMenu.classList.contains("open");
+        closeMenus();
+        if (!open) extMenu.classList.add("open");
+      });
+
+      fallbackQualityBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const open = fallbackQualityMenu.classList.contains("open");
+        closeMenus();
+        if (!open) fallbackQualityMenu.classList.add("open");
+      });
+
+      pickerTrigger.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const open = pickerMenu.classList.contains("open");
+        closeMenus();
+        if (!open) {
+          pickerMenu.classList.add("open");
+          pickerTrigger.setAttribute("aria-expanded", "true");
+          requestAnimationFrame(() => moveActivePill(pickerMenu, false));
+        }
+      });
+
+      extMenu.querySelectorAll(".md-menu-item").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const player = btn.dataset.ext;
+          const entry = curItem();
+          const targetUrl = curStreamUrl || entry.download_url;
+          const scheme = buildExternalScheme(player, targetUrl, entry.name);
+          closeMenus();
+          window.location.href = scheme;
+        });
+      });
+
+      document.addEventListener("click", closeMenus);
+      window.addEventListener("resize", () => syncActiveRows(false));
+
+      renderFileLists();
+      renderView(curItem());
+    });
+  </script>
+  {% endif %}
+</body>
+</html>

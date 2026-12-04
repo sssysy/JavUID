@@ -36,6 +36,17 @@ _MAX_API_ATTEMPTS = 4
 
 
 @dataclass(frozen=True)
+class PikPakMediaStream:
+    """PikPak 单个可用清晰度播放流。"""
+
+    label: str
+    url: str
+    expire_at: str
+    is_origin: bool
+    is_hls: bool
+
+
+@dataclass(frozen=True)
 class PikPakFileEntry:
     """PikPak 网盘文件或文件夹条目。"""
 
@@ -53,6 +64,7 @@ class PikPakFileEntry:
     octet_stream_expire: str
     media_url: str
     media_expire: str
+    media_streams: tuple[PikPakMediaStream, ...] = ()
 
     @property
     def is_folder(self) -> bool:
@@ -104,6 +116,7 @@ class PikPakResolvedFile:
     mime_type: str
     direct_url: str
     expire_at: str
+    media_streams: tuple[PikPakMediaStream, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -269,6 +282,87 @@ def _extract_api_error(data: dict[str, object] | None, status_code: int) -> tupl
     return error_code, error_name, message
 
 
+def _is_hls_url(url: str) -> bool:
+    parsed = urlsplit(url)
+    return parsed.path.lower().endswith(".m3u8") or ".m3u8" in parsed.query.lower()
+
+
+def _resolve_stream_label(item: dict[str, object], *, is_origin: bool) -> tuple[str, int]:
+    if is_origin:
+        return "原画", 100000
+
+    res_name = _str_field(item, "resolution_name").upper()
+    height = 0
+    if "video" in item:
+        video_obj = _as_dict(item["video"])
+        if video_obj is not None:
+            height = _int_field(video_obj, "height")
+
+    if res_name:
+        if res_name in ("4K", "2160P"):
+            return "4K", 2160
+        if res_name.endswith("P") and res_name[:-1].isdigit():
+            return res_name, int(res_name[:-1])
+        return res_name, height or 720
+
+    if height >= 2000:
+        return "4K", height
+    if height > 0:
+        return f"{height}P", height
+
+    media_name = _str_field(item, "media_name")
+    if media_name:
+        return media_name, 0
+    return "转码", 0
+
+
+def _extract_media_streams(data: dict[str, object]) -> tuple[PikPakMediaStream, ...]:
+    if "medias" not in data or not isinstance(data["medias"], list):
+        return ()
+
+    candidates: list[tuple[int, bool, PikPakMediaStream]] = []
+    seen_urls: set[str] = set()
+    used_labels: set[str] = set()
+
+    for raw_item in data["medias"]:
+        item = _as_dict(raw_item)
+        if item is None or "link" not in item:
+            continue
+        link_obj = _as_dict(item["link"])
+        if link_obj is None:
+            continue
+        url = _str_field(link_obj, "url")
+        if not url or url in seen_urls:
+            continue
+        seen_urls.add(url)
+
+        is_origin = _bool_field(item, "is_origin")
+        is_hls = _is_hls_url(url)
+        expire = _str_field(link_obj, "expire")
+        base_label, rank = _resolve_stream_label(item, is_origin=is_origin)
+        label = base_label
+        if label in used_labels:
+            label = f"{base_label} (HLS)" if is_hls else f"{base_label} (MP4)"
+        used_labels.add(label)
+
+        candidates.append(
+            (
+                rank,
+                is_hls,
+                PikPakMediaStream(
+                    label=label,
+                    url=url,
+                    expire_at=expire,
+                    is_origin=is_origin,
+                    is_hls=is_hls,
+                ),
+            )
+        )
+
+    candidates.sort(key=lambda entry: (-entry[0], entry[1]))
+    return tuple(entry[2] for entry in candidates)
+
+
 def _pick_best_media_link(data: dict[str, object]) -> tuple[str, str]:
     if "medias" not in data or not isinstance(data["medias"], list):
         return "", ""
@@ -316,6 +410,7 @@ def _parse_file_entry(data: dict[str, object]) -> PikPakFileEntry:
                 octet_expire = _str_field(stream_obj, "expire")
 
     media_url, media_expire = _pick_best_media_link(data)
+    media_streams = _extract_media_streams(data)
     return PikPakFileEntry(
         file_id=_str_field(data, "id"),
         parent_id=_str_field(data, "parent_id"),
@@ -331,6 +426,7 @@ def _parse_file_entry(data: dict[str, object]) -> PikPakFileEntry:
         octet_stream_expire=octet_expire,
         media_url=media_url,
         media_expire=media_expire,
+        media_streams=media_streams,
     )
 
 
@@ -895,6 +991,7 @@ async def fetch_pikpak_direct_links(
                 mime_type=detail.mime_type or item.mime_type,
                 direct_url=direct_url,
                 expire_at=expire_at,
+                media_streams=detail.media_streams,
             )
         )
     return resolved_files, warnings
