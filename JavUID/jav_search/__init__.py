@@ -1,0 +1,352 @@
+from __future__ import annotations
+
+import asyncio
+
+from gsuid_core.sv import SV
+from gsuid_core.bot import Bot
+from gsuid_core.models import Event, Message
+from gsuid_core.segment import MessageSegment
+from gsuid_core.utils.image.image_io import (
+    sniff_image_mime,
+    unwrap_image_url,
+    decode_local_or_inline_image_bytes,
+)
+
+from .whos_api import (
+    WhosMatchItem,
+    WhosSearchResult,
+    fetch_image_bytes,
+    search_image_on_whos,
+)
+from .javdb_api import (
+    JavDBMovieDetail,
+    JavDBSearchCandidate,
+    query_javdb,
+)
+from ..jav_login.javdb_auth import normalize_base_url
+from ..jav_config.jav_config import JAV_CONFIG
+from ..utils.database.models import JavDBUser
+
+sv_jav_search = SV("Jav搜图", pm=6, area="ALL")
+sv_jav_code = SV("Jav搜车", pm=6, area="ALL")
+
+_GROUP_IMAGE_HINT = "如需显示图片请私聊使用"
+
+
+def _extract_image_source(ev: Event) -> str | None:
+    """从当前事件提取图片来源（优先消息内/引用图片，其次文本中的图片 URL）。"""
+    for item in ev.image_list:
+        if isinstance(item, str) and item.strip():
+            return item.strip()
+    if isinstance(ev.image, str) and ev.image.strip():
+        return ev.image.strip()
+    text = ev.text.strip()
+    if text.startswith(("http://", "https://")):
+        return text.split()[0]
+    return None
+
+
+async def _load_source_image_bytes(
+    source: str,
+    *,
+    proxy: str,
+    timeout: float,
+) -> bytes | str:
+    """将 Event 中的图片引用（内联/本地/远程 URL）解析为有效图片字节。"""
+    local_bytes, err = decode_local_or_inline_image_bytes(source, allow_raw_base64=False)
+    if err is not None:
+        return err
+    if local_bytes is not None:
+        if sniff_image_mime(local_bytes) is None:
+            return "无法识别的图片格式，请发送 JPG / PNG / GIF / WebP 图片"
+        return local_bytes
+
+    url = unwrap_image_url(source)
+    # 聊天平台图床通常直连更快，失败后再尝试代理
+    img_bytes = await fetch_image_bytes(url, proxy="", timeout=timeout)
+    if img_bytes is None and proxy.strip():
+        img_bytes = await fetch_image_bytes(url, proxy=proxy, timeout=timeout)
+    if img_bytes is None:
+        return "下载待搜索图片失败，请重新发送图片"
+    if sniff_image_mime(img_bytes) is None:
+        return "链接内容不是有效图片，请直接发送图片"
+    return img_bytes
+
+
+async def _fetch_preview_image(
+    item: WhosMatchItem,
+    *,
+    proxy: str,
+    timeout: float,
+) -> bytes | None:
+    for url in (item.cover_url, item.frame_url):
+        if not url:
+            continue
+        data = await fetch_image_bytes(url, proxy=proxy, timeout=timeout)
+        if data is not None and sniff_image_mime(data) is not None:
+            return data
+    return None
+
+
+def format_group_reply(result: WhosSearchResult, max_results: int) -> str:
+    """构造群聊纯文本回复（仅番号、相似度、链接及私聊看图提示）。"""
+    shown = result.items[:max_results]
+    lines: list[str] = [f"🔍 搜图结果（共 {result.total_count} 条，展示前 {len(shown)} 条）："]
+    for idx, item in enumerate(shown, start=1):
+        lines.append(f"{idx}. {item.code} | 相似度：{item.similarity}")
+        lines.append(f"   链接：{item.detail_url}")
+    if result.result_url:
+        lines.append(f"\n结果页：{result.result_url}")
+    lines.append(_GROUP_IMAGE_HINT)
+    return "\n".join(lines)
+
+
+async def build_direct_reply(
+    result: WhosSearchResult,
+    max_results: int,
+    *,
+    proxy: str,
+    timeout: float,
+) -> list[Message]:
+    """构造私聊图文回复（在番号、相似度、链接基础上附带图片）。"""
+    shown = result.items[:max_results]
+    previews = await asyncio.gather(*[_fetch_preview_image(item, proxy=proxy, timeout=timeout) for item in shown])
+    messages: list[Message] = [
+        MessageSegment.text(f"🔍 搜图结果（共 {result.total_count} 条，展示前 {len(shown)} 条）：")
+    ]
+    for idx, (item, img_bytes) in enumerate(zip(shown, previews), start=1):
+        messages.append(
+            MessageSegment.text(f"\n{idx}. {item.code} | 相似度：{item.similarity}\n链接：{item.detail_url}")
+        )
+        if img_bytes is not None:
+            messages.append(MessageSegment.image(img_bytes))
+    if result.result_url:
+        messages.append(MessageSegment.text(f"\n结果页：{result.result_url}"))
+    return messages
+
+
+def _read_config() -> tuple[str, int, float]:
+    raw_proxy: object = JAV_CONFIG.get_config("proxy").data
+    raw_max: object = JAV_CONFIG.get_config("max_results").data
+    raw_timeout: object = JAV_CONFIG.get_config("timeout").data
+
+    proxy = raw_proxy.strip() if isinstance(raw_proxy, str) else ""
+    max_results = raw_max if isinstance(raw_max, int) and raw_max >= 1 else 3
+    timeout = float(raw_timeout) if isinstance(raw_timeout, (int, float)) and raw_timeout > 0 else 30.0
+    return proxy, min(max_results, 10), timeout
+
+
+def _read_javdb_search_config() -> tuple[str, str, int, int, float, bool]:
+    proxy, max_results, timeout = _read_config()
+    raw_base: object = JAV_CONFIG.get_config("javdb_base_url").data
+    raw_magnets: object = JAV_CONFIG.get_config("max_magnets").data
+    raw_share: object = JAV_CONFIG.get_config("share_javdb_cookie").data
+
+    base_url = normalize_base_url(raw_base if isinstance(raw_base, str) else "")
+    max_magnets = raw_magnets if isinstance(raw_magnets, int) and raw_magnets >= 1 else 5
+    share_cookie = raw_share if isinstance(raw_share, bool) else True
+    return proxy, base_url, max_results, min(max_magnets, 20), timeout, share_cookie
+
+
+async def _resolve_javdb_cookie(
+    user_id: str,
+    bot_id: str,
+    *,
+    share_cookie: bool,
+) -> tuple[str, JavDBUser | None]:
+    """按优先级解析 JavDB Cookie：本人有效 Cookie -> 库内共用有效 Cookie -> 游客。"""
+    own = await JavDBUser.get_by_user(user_id, bot_id)
+    if own is not None and own.status == "valid" and own.cookie:
+        return own.cookie, own
+    if share_cookie:
+        shared = await JavDBUser.get_any_valid()
+        if shared is not None and shared.cookie:
+            return shared.cookie, shared
+    return "", None
+
+
+def format_javdb_candidates_reply(
+    query: str,
+    candidates: list[JavDBSearchCandidate],
+    max_results: int,
+) -> str:
+    """未精确命中番号时，输出候选影片列表供用户再次查询。"""
+    limit = max(max_results, 5)
+    shown = candidates[:limit]
+    lines: list[str] = [f"🔎 未精确匹配「{query}」，找到 {len(candidates)} 部候选影片（展示前 {len(shown)} 部）："]
+    for idx, cand in enumerate(shown, start=1):
+        meta_parts: list[str] = []
+        if cand.release_date:
+            meta_parts.append(cand.release_date)
+        if cand.tags:
+            meta_parts.append(" ".join(f"[{t}]" for t in cand.tags))
+        meta_suffix = f" | {' '.join(meta_parts)}" if meta_parts else ""
+        lines.append(f"{idx}. {cand.code}{meta_suffix}")
+        if cand.title:
+            lines.append(f"   {cand.title}")
+        lines.append(f"   链接：{cand.detail_url}")
+    lines.append("\n请发送「jav搜索 番号」查看详情与磁力链接")
+    return "\n".join(lines)
+
+
+def format_javdb_detail_text(
+    detail: JavDBMovieDetail,
+    max_magnets: int,
+    *,
+    include_group_hint: bool,
+) -> str:
+    """构造 JavDB 影片详情与默认顺序磁力/ED2K 文本。"""
+    lines: list[str] = [f"🎬 {detail.code}"]
+    if detail.title and detail.title != detail.code:
+        lines.append(f"标题：{detail.title}")
+    if detail.release_date:
+        lines.append(f"发行日期：{detail.release_date}")
+    if detail.runtime:
+        lines.append(f"时长：{detail.runtime}")
+    if detail.studio:
+        lines.append(f"片商：{detail.studio}")
+    if detail.series:
+        lines.append(f"系列：{detail.series}")
+    if detail.actors:
+        lines.append(f"演员：{', '.join(detail.actors)}")
+    if detail.tags:
+        lines.append(f"标签：{', '.join(detail.tags[:12])}")
+    if detail.score:
+        lines.append(f"评分：{detail.score}")
+    lines.append(f"详情：{detail.detail_url}")
+
+    if detail.magnets:
+        shown = detail.magnets[:max_magnets]
+        lines.append(f"\n🧲 磁力/资源链接（共 {len(detail.magnets)} 条，展示前 {len(shown)} 条）：")
+        for idx, item in enumerate(shown, start=1):
+            tag_prefix = "".join(f"[{t}]" for t in item.tags)
+            info_parts = [p for p in (item.meta, item.date) if p]
+            info_suffix = f"（{' | '.join(info_parts)}）" if info_parts else ""
+            header = f"{idx}. {tag_prefix}{item.name}{info_suffix}"
+            lines.append(header)
+            lines.append(item.link)
+    else:
+        lines.append("\n🧲 暂未收录磁力链接")
+
+    if include_group_hint:
+        lines.append(f"\n{_GROUP_IMAGE_HINT}")
+    return "\n".join(lines)
+
+
+async def build_javdb_direct_reply(
+    detail: JavDBMovieDetail,
+    max_magnets: int,
+    *,
+    proxy: str,
+    timeout: float,
+) -> list[Message]:
+    """私聊回复：封面图（获取成功时）+ 影片详情与磁力链接。"""
+    text = format_javdb_detail_text(detail, max_magnets, include_group_hint=False)
+    messages: list[Message] = []
+    if detail.cover_url:
+        cover_bytes = await fetch_image_bytes(detail.cover_url, proxy=proxy, timeout=timeout)
+        if cover_bytes is not None and sniff_image_mime(cover_bytes) is not None:
+            messages.append(MessageSegment.image(cover_bytes))
+    messages.append(MessageSegment.text(text))
+    return messages
+
+
+@sv_jav_search.on_command(("搜图", "识图", "以图搜番", "以图搜片"), block=True)
+async def jav_image_search(bot: Bot, ev: Event) -> None:
+    image_source = _extract_image_source(ev)
+    if image_source is None:
+        resp = await bot.receive_resp("请发送要搜索的图片（60秒内有效）", timeout=60)
+        if resp is None:
+            await bot.send("等待图片超时，请重新触发搜图命令")
+            return
+        image_source = _extract_image_source(resp)
+        if image_source is None:
+            await bot.send("未检测到图片，请附带图片后重试")
+            return
+
+    proxy, max_results, timeout = _read_config()
+    image_bytes = await _load_source_image_bytes(image_source, proxy=proxy, timeout=timeout)
+    if isinstance(image_bytes, str):
+        await bot.send(image_bytes)
+        return
+
+    result = await search_image_on_whos(image_bytes, proxy=proxy, timeout=timeout)
+    if isinstance(result, str):
+        await bot.send(f"搜图失败：{result}")
+        return
+    if not result.items:
+        await bot.send(f"未找到匹配的影片。\n结果页：{result.result_url}")
+        return
+
+    if ev.user_type == "direct":
+        direct_messages = await build_direct_reply(
+            result,
+            max_results,
+            proxy=proxy,
+            timeout=timeout,
+        )
+        await bot.send(direct_messages)
+        return
+
+    await bot.send(format_group_reply(result, max_results))
+
+
+@sv_jav_code.on_command(("搜索", "搜车"), block=True)
+async def jav_code_search(bot: Bot, ev: Event) -> None:
+    query = ev.text.strip()
+    if not query:
+        await bot.send("请输入要搜索的番号或关键词，例如：jav搜索 SSNI-242")
+        return
+
+    proxy, base_url, max_results, max_magnets, timeout, share_cookie = _read_javdb_search_config()
+    cookie, cookie_owner = await _resolve_javdb_cookie(
+        ev.user_id,
+        ev.bot_id,
+        share_cookie=share_cookie,
+    )
+
+    outcome = await query_javdb(
+        query,
+        base_url=base_url,
+        cookie=cookie,
+        proxy=proxy,
+        timeout=timeout,
+    )
+
+    if cookie_owner is not None and outcome.refreshed_cookie:
+        await JavDBUser.update_cookie(cookie_owner.user_id, cookie_owner.bot_id, outcome.refreshed_cookie)
+
+    if outcome.need_login:
+        if cookie_owner is not None:
+            await JavDBUser.mark_invalid(cookie_owner.user_id, cookie_owner.bot_id)
+            await bot.send("已保存的 JavDB 登录态已失效，请重新发送 jav登录 后再试。")
+            return
+        await bot.send("该页面需要登录 JavDB 才能查看，请发送 jav登录 完成登录后重试。")
+        return
+
+    if outcome.rate_limited:
+        if cookie_owner is None:
+            await bot.send("JavDB 游客搜索触发访问频控（HTTP 403），建议发送 jav登录 绑定账号后重试，或稍后再试。")
+            return
+        await bot.send("JavDB 搜索接口触发访问频控（HTTP 403），请稍后再试或更换代理节点。")
+        return
+
+    if outcome.error:
+        await bot.send(outcome.error)
+        return
+
+    if outcome.detail is None:
+        await bot.send(format_javdb_candidates_reply(query, outcome.candidates, max_results))
+        return
+
+    if ev.user_type == "direct":
+        direct_messages = await build_javdb_direct_reply(
+            outcome.detail,
+            max_magnets,
+            proxy=proxy,
+            timeout=timeout,
+        )
+        await bot.send(direct_messages)
+        return
+
+    await bot.send(format_javdb_detail_text(outcome.detail, max_magnets, include_group_hint=True))

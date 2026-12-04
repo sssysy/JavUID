@@ -1,0 +1,12 @@
+[project]
+name = "JavUID"
+version = "0.1.0"
+description = "Javuid插件"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "httpx[http2]>=0.24.0",
+    "beautifulsoup4>=4.12.0",
+    "pillow>=9.0.0",
+    "jinja2>=3.1.0",
+]

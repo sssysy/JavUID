@@ -1,0 +1,404 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>JavUID · JavDB 登录</title>
+  <style>
+    :root {
+      --bg: #0e1015;
+      --surface: rgba(24, 27, 36, 0.9);
+      --border: rgba(255, 255, 255, 0.09);
+      --accent: #ff6b4a;
+      --accent-hover: #ff8266;
+      --text: #f3f4f6;
+      --muted: #9ca3af;
+      --danger: #ef4444;
+      --success: #22c55e;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      min-height: 100vh;
+      background: radial-gradient(circle at 50% -15%, #23273a 0%, var(--bg) 68%);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    .card {
+      position: relative;
+      width: 100%;
+      max-width: 390px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 26px 24px 22px;
+      box-shadow: 0 22px 48px rgba(0, 0, 0, 0.45);
+      overflow: hidden;
+    }
+    .card::before {
+      content: "";
+      position: absolute;
+      inset: 0 0 auto 0;
+      height: 3px;
+      background: linear-gradient(90deg, var(--accent), #fbbf24);
+    }
+    .eyebrow {
+      font-size: 11px;
+      letter-spacing: 1.8px;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+    .eyebrow b { color: var(--accent); }
+    h1 { font-size: 22px; font-weight: 700; margin: 6px 0 18px; }
+    .tabs {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+      padding: 4px;
+      background: rgba(255, 255, 255, 0.05);
+      border-radius: 10px;
+      margin-bottom: 18px;
+    }
+    .tab-btn {
+      border: none;
+      border-radius: 7px;
+      padding: 9px 10px;
+      font-size: 13px;
+      font-weight: 600;
+      background: transparent;
+      color: var(--muted);
+      cursor: pointer;
+      transition: all 0.18s;
+    }
+    .tab-btn.active {
+      background: var(--accent);
+      color: #fff;
+    }
+    .field { margin-bottom: 14px; }
+    label {
+      display: block;
+      font-size: 12.5px;
+      color: var(--muted);
+      margin-bottom: 6px;
+    }
+    input[type="text"],
+    input[type="password"],
+    textarea {
+      width: 100%;
+      padding: 11px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: rgba(12, 14, 20, 0.72);
+      color: var(--text);
+      font-size: 14.5px;
+      font-family: inherit;
+    }
+    textarea { min-height: 108px; resize: vertical; line-height: 1.45; }
+    input:focus, textarea:focus {
+      outline: none;
+      border-color: var(--accent);
+      box-shadow: 0 0 0 2px rgba(255, 107, 74, 0.25);
+    }
+    .captcha-row {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+    }
+    .captcha-row input { flex: 1; text-transform: lowercase; letter-spacing: 2px; }
+    .captcha-box {
+      width: 126px;
+      height: 44px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.06);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      cursor: pointer;
+      flex-shrink: 0;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .captcha-box img {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      display: block;
+    }
+    .submit-btn {
+      width: 100%;
+      padding: 12px;
+      margin-top: 4px;
+      border: none;
+      border-radius: 9px;
+      background: var(--accent);
+      color: #fff;
+      font-size: 15px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.18s;
+    }
+    .submit-btn:hover:not(:disabled) { background: var(--accent-hover); }
+    .submit-btn:disabled { background: #3f4452; color: #9ca3af; cursor: not-allowed; }
+    .uid-note {
+      text-align: center;
+      font-size: 12px;
+      color: #fbbf24;
+      margin: 14px 0 6px;
+    }
+    .tip {
+      margin-top: 14px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+      font-size: 11.5px;
+      line-height: 1.6;
+      color: var(--muted);
+    }
+    .status-box {
+      display: none;
+      margin-bottom: 14px;
+      padding: 10px 12px;
+      border-radius: 8px;
+      font-size: 13px;
+      line-height: 1.5;
+    }
+    .status-box.error {
+      display: block;
+      background: rgba(239, 68, 68, 0.14);
+      border: 1px solid rgba(239, 68, 68, 0.35);
+      color: #fecaca;
+    }
+    .status-box.success {
+      display: block;
+      background: rgba(34, 197, 94, 0.14);
+      border: 1px solid rgba(34, 197, 94, 0.35);
+      color: #bbf7d0;
+    }
+    .panel.hidden { display: none; }
+    .state-view { text-align: center; padding: 12px 0 4px; }
+    .state-view h2 { font-size: 18px; color: var(--accent); margin-bottom: 8px; }
+    .state-view.ok h2 { color: var(--success); }
+    .state-view p { font-size: 13.5px; color: var(--muted); line-height: 1.7; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="eyebrow">// <b>JAVUID</b> JAVDB AUTH</div>
+    <h1>JavDB 账号登录</h1>
+
+    {% if expired %}
+    <div class="state-view">
+      <h2>链接已失效</h2>
+      <p>登录会话已超时、已完成或不存在，<br>请回到聊天重新发送 <b>jav登录</b> 获取新链接。</p>
+    </div>
+    {% else %}
+    <div id="doneView" class="state-view ok" style="display:none;">
+      <h2>登录成功</h2>
+      <p id="doneText">已保存登录态，你可以关闭此页面并返回聊天。</p>
+    </div>
+
+    <div id="formContainer">
+      <div id="statusBox" class="status-box" role="alert"></div>
+
+      <div class="tabs" role="tablist">
+        <button type="button" class="tab-btn active" data-tab="password">账号密码登录</button>
+        <button type="button" class="tab-btn" data-tab="cookie">Cookie 导入</button>
+      </div>
+
+      <form id="passwordForm" class="panel" data-panel="password" autocomplete="on">
+        <div class="field">
+          <label for="email">用户名或邮箱</label>
+          <input type="text" id="email" required autocomplete="username" placeholder="请输入 JavDB 用户名或邮箱">
+        </div>
+        <div class="field">
+          <label for="password">密码</label>
+          <input type="password" id="password" required autocomplete="current-password" placeholder="请输入密码">
+        </div>
+        <div class="field">
+          <label for="captcha">图形验证码（点击图片可刷新）</label>
+          <div class="captcha-row">
+            <input type="text" id="captcha" required maxlength="5" autocomplete="off" placeholder="5位字母">
+            <div id="captchaBox" class="captcha-box" title="点击刷新验证码">加载中…</div>
+          </div>
+        </div>
+        <button type="submit" id="pwdSubmitBtn" class="submit-btn">登录并保存会话</button>
+      </form>
+
+      <form id="cookieForm" class="panel hidden" data-panel="cookie">
+        <div class="field">
+          <label for="cookieInput">JavDB Cookie（含 _jdb_session）</label>
+          <textarea id="cookieInput" required placeholder="粘贴浏览器中的完整 Cookie 或 _jdb_session 值"></textarea>
+        </div>
+        <button type="submit" id="ckSubmitBtn" class="submit-btn">校验并保存 Cookie</button>
+      </form>
+
+      <div class="uid-note">绑定用户 ID：{{ user_id }}（请勿使用他人链接）</div>
+      <div class="tip">
+        仅向 JavDB 官方登录接口提交验证，本插件<b>不会保存你的明文密码</b>，仅在本地数据库保存登录后的会话 Cookie。
+      </div>
+    </div>
+    {% endif %}
+  </div>
+
+  <script>
+    const EXPIRED = {{ expired | tojson }};
+    const AUTH_TOKEN = {{ auth | tojson }};
+
+    if (!EXPIRED && AUTH_TOKEN) {
+      const statusBox = document.getElementById("statusBox");
+      const formContainer = document.getElementById("formContainer");
+      const doneView = document.getElementById("doneView");
+      const doneText = document.getElementById("doneText");
+      const captchaBox = document.getElementById("captchaBox");
+      const captchaInput = document.getElementById("captcha");
+      const passwordForm = document.getElementById("passwordForm");
+      const cookieForm = document.getElementById("cookieForm");
+      const pwdSubmitBtn = document.getElementById("pwdSubmitBtn");
+      const ckSubmitBtn = document.getElementById("ckSubmitBtn");
+
+      let captchaBlobUrl = "";
+
+      function showStatus(msg, isError) {
+        statusBox.textContent = msg;
+        statusBox.className = "status-box " + (isError ? "error" : "success");
+      }
+
+      function clearStatus() {
+        statusBox.textContent = "";
+        statusBox.className = "status-box";
+      }
+
+      function showDone(msg) {
+        formContainer.style.display = "none";
+        doneText.textContent = msg || "已保存登录态，你可以关闭此页面并返回聊天。";
+        doneView.style.display = "block";
+      }
+
+      async function loadCaptcha() {
+        captchaBox.textContent = "加载中…";
+        try {
+          const resp = await fetch(
+            "/api/javuid/login/captcha/" + encodeURIComponent(AUTH_TOKEN) + "?t=" + Date.now(),
+            { cache: "no-store" }
+          );
+          const ct = resp.headers.get("content-type") || "";
+          if (!resp.ok || ct.includes("application/json")) {
+            let errMsg = "验证码加载失败，点击重试";
+            if (ct.includes("application/json")) {
+              const data = await resp.json();
+              errMsg = data.msg || errMsg;
+              if (data.expired) {
+                location.reload();
+                return;
+              }
+            }
+            captchaBox.textContent = "点击重试";
+            showStatus(errMsg, true);
+            return;
+          }
+          const blob = await resp.blob();
+          if (captchaBlobUrl) URL.revokeObjectURL(captchaBlobUrl);
+          captchaBlobUrl = URL.createObjectURL(blob);
+          captchaBox.innerHTML = "";
+          const img = document.createElement("img");
+          img.src = captchaBlobUrl;
+          img.alt = "图形验证码";
+          captchaBox.appendChild(img);
+          captchaInput.value = "";
+        } catch (err) {
+          captchaBox.textContent = "点击重试";
+          showStatus("网络异常，无法加载验证码", true);
+        }
+      }
+
+      document.querySelectorAll(".tab-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const tab = btn.dataset.tab;
+          document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b === btn));
+          document.querySelectorAll(".panel").forEach((p) => p.classList.toggle("hidden", p.dataset.panel !== tab));
+          clearStatus();
+        });
+      });
+
+      captchaBox.addEventListener("click", () => {
+        clearStatus();
+        loadCaptcha();
+      });
+
+      passwordForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        clearStatus();
+        pwdSubmitBtn.disabled = true;
+        pwdSubmitBtn.textContent = "登录中…";
+        try {
+          const resp = await fetch("/api/javuid/login/submit", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              auth: AUTH_TOKEN,
+              email: document.getElementById("email").value.trim(),
+              password: document.getElementById("password").value,
+              captcha: captchaInput.value.trim(),
+            }),
+          });
+          const data = await resp.json();
+          if (resp.ok && data.ok) {
+            showDone(data.msg);
+            return;
+          }
+          showStatus(data.msg || "登录失败，请重试", true);
+          if (data.expired) {
+            setTimeout(() => location.reload(), 1500);
+            return;
+          }
+          if (data.refresh_captcha) {
+            loadCaptcha();
+          }
+        } catch (err) {
+          showStatus("请求异常，请检查网络连接", true);
+        } finally {
+          pwdSubmitBtn.disabled = false;
+          pwdSubmitBtn.textContent = "登录并保存会话";
+        }
+      });
+
+      cookieForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        clearStatus();
+        ckSubmitBtn.disabled = true;
+        ckSubmitBtn.textContent = "校验中…";
+        try {
+          const resp = await fetch("/api/javuid/login/cookie", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              auth: AUTH_TOKEN,
+              cookie: document.getElementById("cookieInput").value.trim(),
+            }),
+          });
+          const data = await resp.json();
+          if (resp.ok && data.ok) {
+            showDone(data.msg);
+            return;
+          }
+          showStatus(data.msg || "Cookie 校验失败", true);
+          if (data.expired) {
+            setTimeout(() => location.reload(), 1500);
+          }
+        } catch (err) {
+          showStatus("请求异常，请检查网络连接", true);
+        } finally {
+          ckSubmitBtn.disabled = false;
+          ckSubmitBtn.textContent = "校验并保存 Cookie";
+        }
+      });
+
+      loadCaptcha();
+    }
+  </script>
+</body>
+</html>
