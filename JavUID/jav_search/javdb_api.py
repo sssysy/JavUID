@@ -10,6 +10,7 @@ from bs4 import Tag, BeautifulSoup
 from gsuid_core.logger import logger
 
 from ..jav_login.javdb_auth import (
+    DEFAULT_JAVDB_LOCALE,
     normalize_base_url,
     parse_cookie_string,
     format_cookie_header,
@@ -158,7 +159,7 @@ def parse_search_candidates_html(html: str, base_url: str) -> list[JavDBSearchCa
         score = " ".join(score_el.get_text(" ", strip=True).split()) if score_el is not None else ""
 
         tags = [t.get_text(strip=True) for t in box.select(".tags .tag") if t.get_text(strip=True)]
-        detail_url = f"{urljoin(root, href)}?locale=zh"
+        detail_url = f"{urljoin(root, href)}?locale={DEFAULT_JAVDB_LOCALE}"
         candidates.append(
             JavDBSearchCandidate(
                 code=code or href.removeprefix("/v/"),
@@ -332,7 +333,7 @@ async def _fetch_detail_with_client(
     fallback_code: str,
 ) -> tuple[JavDBMovieDetail | None, str, bool]:
     """拉取并解析 JavDB 详情页；返回 (detail, error_msg, need_login)。"""
-    detail_url = f"{urljoin(base_url, detail_path)}?locale=zh"
+    detail_url = f"{urljoin(base_url, detail_path)}?locale={DEFAULT_JAVDB_LOCALE}"
     resp = await client.get(detail_url, headers=_build_headers(f"{base_url}/", cookies))
     _merge_response_cookies(cookies, resp)
     if resp.status_code == 404:
@@ -397,7 +398,7 @@ async def query_javdb(
                     return JavDBQueryOutcome(detail=detail, refreshed_cookie=refreshed)
                 return JavDBQueryOutcome(error=err, need_login=need_login, refreshed_cookie=refreshed)
 
-            search_url = f"{root}/search?q={quote(cleaned)}&f=all"
+            search_url = f"{root}/search?q={quote(cleaned)}&f=all&locale={DEFAULT_JAVDB_LOCALE}"
             search_resp = await client.get(search_url, headers=_build_headers(f"{root}/", cookies))
             _merge_response_cookies(cookies, search_resp)
             refreshed = _compute_refreshed_cookie(initial_session, cookies)

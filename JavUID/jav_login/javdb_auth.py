@@ -10,6 +10,7 @@ from bs4 import Tag, BeautifulSoup
 from gsuid_core.logger import logger
 
 DEFAULT_JAVDB_BASE_URL = "https://javdb.com"
+DEFAULT_JAVDB_LOCALE = "zh-CN"
 
 _USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
@@ -216,7 +217,7 @@ async def init_login_session(
     root = normalize_base_url(base_url)
     try:
         async with _build_client(proxy, timeout) as client:
-            resp = await client.get(f"{root}/login")
+            resp = await client.get(f"{root}/login?locale={DEFAULT_JAVDB_LOCALE}")
             if resp.status_code != 200:
                 return f"无法打开 JavDB 登录页（HTTP {resp.status_code}）"
             blocked = _check_blocked_html(resp.text)
@@ -276,7 +277,7 @@ async def _verify_session_cookies(
     headers = _build_headers({"Referer": f"{root}/"}, cookies=cookies)
     try:
         async with _build_client(proxy, timeout) as client:
-            resp = await client.get(f"{root}/users/profile", headers=headers)
+            resp = await client.get(f"{root}/users/profile?locale={DEFAULT_JAVDB_LOCALE}", headers=headers)
             if resp.status_code != 200:
                 return f"校验登录态失败（HTTP {resp.status_code}）"
             text = resp.text
