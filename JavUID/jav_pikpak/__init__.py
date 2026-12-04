@@ -183,14 +183,11 @@ async def _resolve_pikpak_account(
 
 def _format_links_nodes(
     *,
-    account: str,
-    folder_path: str,
     files: list[tuple[int, PikPakResolvedFile]],
     warnings: list[str],
     deleted_temp: bool = False,
 ) -> list[Message]:
-    location_line = f"云端目录：{folder_path}（已自动清理）" if deleted_temp else f"云端目录：{folder_path}"
-    header = f"[JavUID] PikPak 直链获取完成（账号：{account}）\n{location_line}"
+    header = "[JavUID] PikPak 直链获取完成（已自动清理临时目录）" if deleted_temp else "[JavUID] PikPak 直链获取完成"
     nodes: list[Message] = [MessageSegment.text(header)]
 
     for num, item in files:
@@ -208,61 +205,19 @@ def _format_links_nodes(
     return nodes
 
 
-def _format_links_text(
-    *,
-    account: str,
-    folder_path: str,
-    files: list[tuple[int, PikPakResolvedFile]],
-    warnings: list[str],
-    deleted_temp: bool = False,
-) -> str:
-    location_line = f"云端目录：{folder_path}（已自动清理）" if deleted_temp else f"云端目录：{folder_path}"
-    lines: list[str] = [
-        f"[JavUID] PikPak 直链获取完成（账号：{account}）",
-        location_line,
-    ]
-    for num, item in files:
-        lines.append(f"\n[{num}] {item.relative_path}（{format_file_size(item.size)}）")
-        if item.expire_at:
-            lines.append(f"有效期：{item.expire_at}")
-        lines.append(item.direct_url)
-
-    if warnings:
-        lines.append("\n部分提示：" + "；".join(warnings[:3]))
-    return "\n".join(lines)
-
-
 async def _send_direct_links(
     bot: Bot,
-    ev: Event,
     *,
-    account: str,
-    folder_path: str,
     files: list[tuple[int, PikPakResolvedFile]],
     warnings: list[str],
-    use_forward: bool,
     deleted_temp: bool = False,
 ) -> None:
-    at_sender = ev.group_id is not None
-    if ev.group_id is not None and (use_forward or len(files) > 2):
-        nodes = _format_links_nodes(
-            account=account,
-            folder_path=folder_path,
-            files=files,
-            warnings=warnings,
-            deleted_temp=deleted_temp,
-        )
-        await bot.send(MessageSegment.node(nodes))
-        return
-
-    text = _format_links_text(
-        account=account,
-        folder_path=folder_path,
+    nodes = _format_links_nodes(
         files=files,
         warnings=warnings,
         deleted_temp=deleted_temp,
     )
-    await bot.send(text, at_sender=at_sender)
+    await bot.send(MessageSegment.node(nodes))
 
 
 async def _send_directory_pages(
@@ -415,12 +370,8 @@ async def jav_pikpak_parse_cmd(bot: Bot, ev: Event) -> None:
         logger.info(f"[JavUID·PikPak] 单文件解析完成 user_id={ev.user_id} folder={prepared.folder_path}")
         await _send_direct_links(
             bot,
-            ev,
-            account=prepared.account,
-            folder_path=prepared.folder_path,
             files=[(1, resolved_files[0])],
             warnings=warnings,
-            use_forward=use_forward,
             deleted_temp=deleted_temp,
         )
         return
@@ -445,7 +396,7 @@ async def jav_pikpak_parse_cmd(bot: Bot, ev: Event) -> None:
 )
 async def jav_pikpak_fetch_cmd(bot: Bot, ev: Event) -> None:
     at_sender = ev.group_id is not None
-    proxy, timeout, _, _, _, max_files, _, _, use_forward = _read_parse_config()
+    proxy, timeout, _, _, _, max_files, _, _, _ = _read_parse_config()
 
     session = _DIR_SESSION_CACHE.get(_session_key(ev.user_id, ev.bot_id))
     if session is None or not session.files:
@@ -484,12 +435,8 @@ async def jav_pikpak_fetch_cmd(bot: Bot, ev: Event) -> None:
     ]
     await _send_direct_links(
         bot,
-        ev,
-        account=session.account,
-        folder_path=session.folder_path,
         files=numbered_resolved,
         warnings=warnings,
-        use_forward=use_forward,
     )
 
 
