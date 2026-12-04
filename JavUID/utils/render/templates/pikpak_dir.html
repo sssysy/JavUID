@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    width: 100%;
+    background: #ffffff;
+    font-family: "MiSans", "PingFang SC", "Microsoft YaHei", sans-serif;
+    color: #18181b;
+    padding: 24px 28px 10px;
+  }
+  .sheet {
+    width: 100%;
+  }
+  .header {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    padding-bottom: 16px;
+    border-bottom: 1px solid #f0f0f2;
+    margin-bottom: 14px;
+    gap: 12px;
+  }
+  .title-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .title {
+    font-size: 20px;
+    font-weight: 650;
+    color: #111827;
+    letter-spacing: -0.2px;
+    white-space: nowrap;
+  }
+  .meta {
+    font-size: 13px;
+    color: #71717a;
+    font-weight: 400;
+  }
+  .cmd-pill {
+    background: #f4f4f5;
+    border: 1px solid #e4e4e7;
+    border-radius: 8px;
+    padding: 6px 12px;
+    font-size: 12px;
+    color: #3f3f46;
+    font-weight: 500;
+    white-space: nowrap;
+  }
+  .tree {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .folder-block {
+    display: flex;
+    flex-direction: column;
+    margin-top: 6px;
+  }
+  .folder-head {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 4px;
+  }
+  .dir-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 2px;
+    background: #3b82f6;
+    flex-shrink: 0;
+  }
+  .dir-name {
+    font-size: 14px;
+    font-weight: 600;
+    color: #27272a;
+    word-break: break-word;
+  }
+  .folder-children {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin-left: 6px;
+    padding-left: 15px;
+    border-left: 1.5px solid #e4e4e7;
+  }
+  .folder-children.deep {
+    padding-left: 8px;
+  }
+  .file-row {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 6px 8px;
+    border-radius: 8px;
+    background: #fafafa;
+  }
+  .idx {
+    min-width: 28px;
+    height: 22px;
+    padding: 0 7px;
+    border-radius: 6px;
+    background: #eff6ff;
+    color: #2563eb;
+    font-size: 12px;
+    font-weight: 650;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+  .fname {
+    flex: 1;
+    min-width: 0;
+    font-size: 13.5px;
+    color: #18181b;
+    line-height: 1.4;
+    word-break: break-word;
+  }
+  .fsize {
+    font-size: 12.5px;
+    color: #71717a;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .footer {
+    margin-top: 16px;
+    padding-top: 10px;
+    border-top: 1px solid #f0f0f2;
+    text-align: center;
+    font-size: 11.5px;
+    color: #a1a1aa;
+    letter-spacing: 0.2px;
+  }
+</style>
+</head>
+<body>
+{% macro render_nodes(node, depth=0) %}
+  {% for item in node.files %}
+  <div class="file-row">
+    <span class="idx">{{ item.index }}</span>
+    <span class="fname">{{ item.name }}</span>
+    <span class="fsize">{{ item.size_text }}</span>
+  </div>
+  {% endfor %}
+  {% for child in node.children %}
+  <div class="folder-block">
+    <div class="folder-head">
+      <span class="dir-dot"></span>
+      <span class="dir-name">{{ child.name }}</span>
+    </div>
+    <div class="folder-children{% if depth >= 4 %} deep{% endif %}">
+      {{ render_nodes(child, depth + 1) }}
+    </div>
+  </div>
+  {% endfor %}
+{% endmacro %}
+  <div class="sheet">
+    <div class="header">
+      <div class="title-wrap">
+        <div class="title">{{ data.title }}</div>
+        <div class="meta">{{ data.total_count }} 个文件 · {{ data.total_size }}{% if data.total_pages > 1 %} · {{ data.page }}/{{ data.total_pages }}{% endif %}</div>
+      </div>
+      <div class="cmd-pill">{{ data.cmd_hint }}</div>
+    </div>
+    <div class="tree">
+      {{ render_nodes(data.root) }}
+    </div>
+    <div class="footer">{{ data.footer_text }}</div>
+  </div>
+</body>
+</html>

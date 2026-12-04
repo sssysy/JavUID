@@ -68,4 +68,37 @@ CONFIG_DEFAULT: Dict[str, GSC] = {
         data=180,
         max_value=600,
     ),
+    "pikpak_root_folder": GsStrConfig(
+        title="PikPak 解析根目录",
+        desc="离线解析保存的网盘目录路径（支持多级如 My Pack/JavUID，留空则存到默认目录）",
+        data="JavUID",
+    ),
+    "pikpak_parse_timeout": GsIntConfig(
+        title="PikPak 解析超时（秒）",
+        desc="等待 PikPak 云端完成离线缓存的最长时间（默认 120 秒）",
+        data=120,
+        max_value=600,
+    ),
+    "pikpak_poll_interval": GsIntConfig(
+        title="PikPak 轮询间隔（秒）",
+        desc="等待离线完成时查询任务与目录状态的间隔（默认 3 秒）",
+        data=3,
+        max_value=30,
+    ),
+    "pikpak_max_files": GsIntConfig(
+        title="PikPak 单次最多提取直链数",
+        desc="单次 javpp获取 批量提取直链的上限（默认 5，避免高频触发限流）",
+        data=5,
+        max_value=20,
+    ),
+    "pikpak_auto_delete": GsBoolConfig(
+        title="PikPak 单文件解析后删除临时目录",
+        desc="仅对单文件直出模式生效；多文件目录树模式请保留以便按编号提取，用完可执行 javpp清理",
+        data=False,
+    ),
+    "share_pikpak_account": GsBoolConfig(
+        title="共用有效 PikPak 账号",
+        desc="发起解析的用户本人未登录 PikPak 时，是否回退共用数据库中已保存的有效 PikPak 账号",
+        data=False,
+    ),
 }
