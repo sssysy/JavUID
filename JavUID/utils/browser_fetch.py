@@ -117,6 +117,19 @@ def _proxy_to_settings(proxy: str) -> ProxySettings | None:
     return settings
 
 
+_NAV_ERROR_MARKERS = (
+    "Execution context was destroyed",
+    "because of a navigation",
+    "Cannot find context with specified id",
+    "Target page, context or browser has been closed",
+)
+
+
+def _is_navigation_error(exc: BaseException) -> bool:
+    message = str(exc)
+    return any(marker in message for marker in _NAV_ERROR_MARKERS)
+
+
 class _WhosBrowserSession:
     def __init__(self) -> None:
         self._lock = asyncio.Lock()
@@ -154,10 +167,19 @@ class _WhosBrowserSession:
 
     async def _wait_challenge(self, page: Page) -> None:
         deadline = time.monotonic() + _CHALLENGE_WAIT_SEC
+        stable = 0
         while time.monotonic() < deadline:
-            title = await page.title()
-            if "just a moment" not in title.strip().lower():
-                return
+            with suppress(PlaywrightError, PlaywrightTimeoutError):
+                await page.wait_for_load_state("domcontentloaded", timeout=10000)
+            title = ""
+            with suppress(PlaywrightError, PlaywrightTimeoutError):
+                title = (await page.title()).strip().lower()
+            if not title or "just a moment" in title:
+                stable = 0
+            else:
+                stable += 1
+                if stable >= 2:
+                    return
             await asyncio.sleep(_CHALLENGE_POLL_SEC)
 
     async def _ensure_page(self, proxy: str) -> Page:
@@ -174,11 +196,31 @@ class _WhosBrowserSession:
             self._uses = 0
             await self._page.goto(f"{WHOS_ORIGIN}/", wait_until="domcontentloaded", timeout=45000)
             await self._wait_challenge(self._page)
+            with suppress(PlaywrightError, PlaywrightTimeoutError):
+                await self._page.wait_for_load_state("networkidle", timeout=8000)
         page = self._page
         if page is None:
             raise PlaywrightError("浏览器页面未初始化")
         self._last_used = now
         return page
+
+    async def _evaluate_resilient(self, page: Page, js: str, arg: object, timeout_sec: float) -> object:
+        last_error: BaseException | None = None
+        for _ in range(3):
+            with suppress(PlaywrightError, PlaywrightTimeoutError):
+                await page.wait_for_load_state("domcontentloaded", timeout=10000)
+            try:
+                return await asyncio.wait_for(page.evaluate(js, arg), timeout=timeout_sec)
+            except (PlaywrightError, PlaywrightTimeoutError) as exc:
+                if not _is_navigation_error(exc):
+                    raise
+                last_error = exc
+                await asyncio.sleep(0.7)
+                with suppress(PlaywrightError, PlaywrightTimeoutError):
+                    await page.wait_for_load_state("networkidle", timeout=10000)
+        if last_error is not None:
+            raise last_error
+        raise PlaywrightError("浏览器页面上下文异常")
 
     async def request(
         self,
@@ -227,29 +269,39 @@ class _WhosBrowserSession:
 
         raw: object = None
         async with self._lock:
-            try:
-                page = await self._ensure_page(proxy)
-                raw = await asyncio.wait_for(page.evaluate(_FETCH_JS, args), timeout=timeout_sec)
-                self._uses += 1
-                self._last_used = time.monotonic()
-            except (PlaywrightError, PlaywrightTimeoutError, asyncio.TimeoutError) as exc:
-                await self._reset_browser()
-                logger.warning(f"[JavUID·CF] 浏览器请求失败 {url}: {exc}")
-                return f"Playwright 浏览器请求失败：{exc}"
+            for attempt in range(2):
+                try:
+                    page = await self._ensure_page(proxy)
+                    raw = await self._evaluate_resilient(page, _FETCH_JS, args, timeout_sec)
+                    self._uses += 1
+                    self._last_used = time.monotonic()
+                    break
+                except (PlaywrightError, PlaywrightTimeoutError, asyncio.TimeoutError) as exc:
+                    await self._reset_browser()
+                    if attempt == 0 and _is_navigation_error(exc):
+                        await asyncio.sleep(0.5)
+                        continue
+                    logger.warning(f"[JavUID·CF] 浏览器请求失败 {url}: {exc}")
+                    return f"Playwright 浏览器请求失败：{exc}"
         return _parse_fetch_result(raw)
 
     async def fetch_bytes(self, url: str, *, proxy: str, timeout_sec: float) -> bytes | None:
         raw: object = None
         async with self._lock:
-            try:
-                page = await self._ensure_page(proxy)
-                raw = await asyncio.wait_for(page.evaluate(_BYTES_JS, url), timeout=timeout_sec)
-                self._uses += 1
-                self._last_used = time.monotonic()
-            except (PlaywrightError, PlaywrightTimeoutError, asyncio.TimeoutError) as exc:
-                await self._reset_browser()
-                logger.warning(f"[JavUID·CF] 浏览器下载图片失败 {url}: {exc}")
-                return None
+            for attempt in range(2):
+                try:
+                    page = await self._ensure_page(proxy)
+                    raw = await self._evaluate_resilient(page, _BYTES_JS, url, timeout_sec)
+                    self._uses += 1
+                    self._last_used = time.monotonic()
+                    break
+                except (PlaywrightError, PlaywrightTimeoutError, asyncio.TimeoutError) as exc:
+                    await self._reset_browser()
+                    if attempt == 0 and _is_navigation_error(exc):
+                        await asyncio.sleep(0.5)
+                        continue
+                    logger.warning(f"[JavUID·CF] 浏览器下载图片失败 {url}: {exc}")
+                    return None
         if not isinstance(raw, dict):
             return None
         status_val = raw["status"] if "status" in raw else None

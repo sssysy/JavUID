@@ -464,7 +464,10 @@ async def _search_image_via_httpx(
         return WhosSearchOutcome(error=f"请求 whos.tv 失败：{exc}")
 
 
-async def _search_image_via_browser(
+_BROWSER_FLOW_LOCK = asyncio.Lock()
+
+
+async def _search_image_via_browser_inner(
     image_bytes: bytes,
     *,
     proxy: str,
@@ -587,6 +590,17 @@ async def _search_image_via_browser(
         return WhosSearchOutcome(error="whos.tv 返回了无法解析的搜图结果")
 
     return WhosSearchOutcome(error="whos.tv 搜图轮询超时，请稍后重试")
+
+
+async def _search_image_via_browser(
+    image_bytes: bytes,
+    *,
+    proxy: str,
+    timeout: float,
+) -> WhosSearchOutcome:
+    """串行化整段浏览器流程，避免并发请求在上传/搜索之间互相重建会话。"""
+    async with _BROWSER_FLOW_LOCK:
+        return await _search_image_via_browser_inner(image_bytes, proxy=proxy, timeout=timeout)
 
 
 async def search_image_on_whos(
