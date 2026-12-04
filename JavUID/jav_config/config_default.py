@@ -13,6 +13,12 @@ CONFIG_DEFAULT: Dict[str, GSC] = {
         desc="访问 whos.tv / JavDB 及拉取图片使用的代理（如 http://127.0.0.1:7890），留空表示直连",
         data="",
     ),
+    "cf_bypass": GsBoolConfig(
+        title="使用 Playwright 尝试绕过 Cloudflare",
+        desc="访问 whos.tv 遇到 Cloudflare 质询时，改由 Playwright 真实浏览器通过验证后再请求；"
+        "需已安装 chromium（首次可执行 playwright install chromium）",
+        data=False,
+    ),
     "max_results": GsIntConfig(
         title="最大结果条数",
         desc="单次搜图或候选列表最多展示的影片数量",

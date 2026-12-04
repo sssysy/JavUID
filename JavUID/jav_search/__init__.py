@@ -136,6 +136,11 @@ def _read_config() -> tuple[str, int, float]:
     return proxy, min(max_results, 10), timeout
 
 
+def _read_cf_bypass() -> bool:
+    raw: object = JAV_CONFIG.get_config("cf_bypass").data
+    return raw if isinstance(raw, bool) else False
+
+
 def _read_javdb_search_config() -> tuple[str, str, int, int, float, bool]:
     proxy, max_results, timeout = _read_config()
     raw_base: object = JAV_CONFIG.get_config("javdb_base_url").data
@@ -265,12 +270,13 @@ async def jav_image_search(bot: Bot, ev: Event) -> None:
             return
 
     proxy, max_results, timeout = _read_config()
+    use_browser = _read_cf_bypass()
     image_bytes = await _load_source_image_bytes(image_source, proxy=proxy, timeout=timeout)
     if isinstance(image_bytes, str):
         await bot.send(image_bytes)
         return
 
-    result = await search_image_on_whos(image_bytes, proxy=proxy, timeout=timeout)
+    result = await search_image_on_whos(image_bytes, proxy=proxy, timeout=timeout, use_browser=use_browser)
     if isinstance(result, str):
         await bot.send(f"搜图失败：{result}")
         return

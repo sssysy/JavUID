@@ -15,6 +15,12 @@ from gsuid_core.pool import to_thread
 from gsuid_core.logger import logger
 from gsuid_core.utils.image.image_io import sniff_image_mime
 
+from ..utils.browser_fetch import (
+    BrowserUpload,
+    BrowserFetchResponse,
+    browser_request,
+)
+
 WHOS_BASE_URL = "https://whos.tv"
 WHOS_UPLOAD_URL = f"{WHOS_BASE_URL}/api/upload-image-v2"
 WHOS_SEARCH_URL = f"{WHOS_BASE_URL}/upload-search-v2"
@@ -46,6 +52,13 @@ class WhosSearchResult:
     result_url: str
     items: list[WhosMatchItem]
     total_count: int
+
+
+@dataclass(frozen=True)
+class WhosSearchOutcome:
+    result: WhosSearchResult | None = None
+    error: str = ""
+    cloudflare_blocked: bool = False
 
 
 def decode_cover_src(hex_str: str) -> str:
@@ -247,18 +260,22 @@ def parse_search_result_html(html: str, result_url: str) -> WhosSearchResult:
     )
 
 
-def _decode_json_object(resp: httpx.Response) -> dict[str, object] | str:
+def _parse_json_text(text: str, status_code: int) -> dict[str, object] | str:
     try:
-        parsed: object = resp.json()
+        parsed: object = json.loads(text)
     except json.JSONDecodeError:
-        return f"whos.tv 返回了非 JSON 响应（HTTP {resp.status_code}）"
+        return f"whos.tv 返回了非 JSON 响应（HTTP {status_code}）"
     if not isinstance(parsed, dict):
-        return f"whos.tv 返回格式异常（HTTP {resp.status_code}）"
+        return f"whos.tv 返回格式异常（HTTP {status_code}）"
     out: dict[str, object] = {}
     for k, v in parsed.items():
         if isinstance(k, str):
             out[k] = v
     return out
+
+
+def _decode_json_object(resp: httpx.Response) -> dict[str, object] | str:
+    return _parse_json_text(resp.text, resp.status_code)
 
 
 def _extract_api_data(payload: dict[str, object], action_name: str) -> dict[str, object] | str:
@@ -316,13 +333,33 @@ def _format_http_error(resp: httpx.Response, action: str) -> str:
     return f"{action}失败（HTTP {resp.status_code}）"
 
 
-async def search_image_on_whos(
+def _is_cloudflare_response(resp: httpx.Response) -> bool:
+    if resp.status_code != 403:
+        return False
+    cf_mitigated = resp.headers["cf-mitigated"] if "cf-mitigated" in resp.headers else ""
+    if cf_mitigated:
+        return True
+    return "Just a moment" in resp.text or "challenges.cloudflare.com" in resp.text
+
+
+def _browser_text_is_cloudflare(resp: BrowserFetchResponse) -> bool:
+    if resp.status != 403:
+        return False
+    return (
+        "Just a moment" in resp.text
+        or "cf-turnstile" in resp.text
+        or "Cloudflare" in resp.text
+        or "challenges.cloudflare.com" in resp.text
+    )
+
+
+async def _search_image_via_httpx(
     image_bytes: bytes,
     *,
-    proxy: str = "",
-    timeout: float = 30.0,
-) -> WhosSearchResult | str:
-    """调用 whos.tv V2 搜图接口（上传 -> 搜索/轮询 -> 解析结果页）。"""
+    proxy: str,
+    timeout: float,
+) -> WhosSearchOutcome:
+    """httpx 直连 whos.tv V2 搜图（上传 -> 搜索/轮询 -> 解析结果页）。"""
     upload_bytes, filename, content_type = await prepare_upload_image(image_bytes)
     json_headers = {
         "Accept": "application/json",
@@ -338,16 +375,19 @@ async def search_image_on_whos(
                 headers=json_headers,
             )
             if up_resp.status_code != 200:
-                return _format_http_error(up_resp, "图片上传")
+                return WhosSearchOutcome(
+                    error=_format_http_error(up_resp, "图片上传"),
+                    cloudflare_blocked=_is_cloudflare_response(up_resp),
+                )
             up_payload = _decode_json_object(up_resp)
             if isinstance(up_payload, str):
-                return up_payload
+                return WhosSearchOutcome(error=up_payload)
             up_data = _extract_api_data(up_payload, "上传图片")
             if isinstance(up_data, str):
-                return up_data
+                return WhosSearchOutcome(error=up_data)
             raw_path = up_data["path"] if "path" in up_data else None
             if not isinstance(raw_path, str) or not raw_path.strip():
-                return "whos.tv 未返回上传图片路径"
+                return WhosSearchOutcome(error="whos.tv 未返回上传图片路径")
 
             search_resp = await client.post(
                 WHOS_SEARCH_URL,
@@ -355,13 +395,16 @@ async def search_image_on_whos(
                 headers=json_headers,
             )
             if search_resp.status_code != 200:
-                return _format_http_error(search_resp, "发起搜图")
+                return WhosSearchOutcome(
+                    error=_format_http_error(search_resp, "发起搜图"),
+                    cloudflare_blocked=_is_cloudflare_response(search_resp),
+                )
             search_payload = _decode_json_object(search_resp)
             if isinstance(search_payload, str):
-                return search_payload
+                return WhosSearchOutcome(error=search_payload)
             search_data = _extract_api_data(search_payload, "发起搜图")
             if isinstance(search_data, str):
-                return search_data
+                return WhosSearchOutcome(error=search_data)
 
             # 分支 A：同步返回结果页 URL
             raw_url = search_data["url"] if "url" in search_data else None
@@ -369,8 +412,11 @@ async def search_image_on_whos(
                 result_url = urljoin(WHOS_BASE_URL, raw_url.strip())
                 page_resp = await client.get(result_url)
                 if page_resp.status_code != 200:
-                    return _format_http_error(page_resp, "拉取搜图结果页")
-                return parse_search_result_html(page_resp.text, result_url)
+                    return WhosSearchOutcome(
+                        error=_format_http_error(page_resp, "拉取搜图结果页"),
+                        cloudflare_blocked=_is_cloudflare_response(page_resp),
+                    )
+                return WhosSearchOutcome(result=parse_search_result_html(page_resp.text, result_url))
 
             # 分支 B：异步任务轮询 /search-info/{id}
             data = search_data
@@ -379,35 +425,186 @@ async def search_image_on_whos(
                 if status == 0:
                     task_id = data["id"] if "id" in data else None
                     if not isinstance(task_id, int) or task_id < 1:
-                        return "whos.tv 异步搜索任务 ID 异常"
+                        return WhosSearchOutcome(error="whos.tv 异步搜索任务 ID 异常")
                     await asyncio.sleep(_POLL_INTERVAL_SEC)
                     poll_resp = await client.get(
                         f"{WHOS_SEARCH_INFO_URL}/{task_id}",
                         headers={"Accept": "application/json", "Referer": f"{WHOS_BASE_URL}/"},
                     )
                     if poll_resp.status_code != 200:
-                        return _format_http_error(poll_resp, "轮询搜图状态")
+                        return WhosSearchOutcome(
+                            error=_format_http_error(poll_resp, "轮询搜图状态"),
+                            cloudflare_blocked=_is_cloudflare_response(poll_resp),
+                        )
                     poll_payload = _decode_json_object(poll_resp)
                     if isinstance(poll_payload, str):
-                        return poll_payload
+                        return WhosSearchOutcome(error=poll_payload)
                     poll_data = _extract_api_data(poll_payload, "轮询搜图")
                     if isinstance(poll_data, str):
-                        return poll_data
+                        return WhosSearchOutcome(error=poll_data)
                     data = poll_data
                     continue
 
                 if status == 2:
                     err_msg = data["msg"] if "msg" in data else "搜索失败，请重试"
-                    return err_msg if isinstance(err_msg, str) and err_msg else "搜索失败，请重试"
+                    return WhosSearchOutcome(
+                        error=err_msg if isinstance(err_msg, str) and err_msg else "搜索失败，请重试"
+                    )
 
                 raw_html = data["html"] if "html" in data else None
                 raw_share = data["share_url"] if "share_url" in data else ""
                 if isinstance(raw_html, str):
                     share_url = raw_share if isinstance(raw_share, str) and raw_share else WHOS_BASE_URL
-                    return parse_search_result_html(raw_html, share_url)
-                return "whos.tv 返回了无法解析的搜图结果"
+                    return WhosSearchOutcome(result=parse_search_result_html(raw_html, share_url))
+                return WhosSearchOutcome(error="whos.tv 返回了无法解析的搜图结果")
 
-            return "whos.tv 搜图轮询超时，请稍后重试"
+            return WhosSearchOutcome(error="whos.tv 搜图轮询超时，请稍后重试")
     except httpx.HTTPError as exc:
         logger.warning(f"[JavUID] 请求 whos.tv 失败: {exc}")
-        return f"请求 whos.tv 失败：{exc}"
+        return WhosSearchOutcome(error=f"请求 whos.tv 失败：{exc}")
+
+
+async def _search_image_via_browser(
+    image_bytes: bytes,
+    *,
+    proxy: str,
+    timeout: float,
+) -> WhosSearchOutcome:
+    """Playwright 浏览器内完成 whos.tv V2 搜图，复用已过的 CF 会话。"""
+    upload_bytes, filename, content_type = await prepare_upload_image(image_bytes)
+    json_headers = {
+        "Accept": "application/json",
+        "Origin": WHOS_BASE_URL,
+        "Referer": f"{WHOS_BASE_URL}/",
+    }
+
+    up_resp = await browser_request(
+        "POST",
+        WHOS_UPLOAD_URL,
+        proxy=proxy,
+        headers=json_headers,
+        upload=BrowserUpload(field="file", filename=filename, content=upload_bytes, mime=content_type),
+        timeout_sec=timeout,
+    )
+    if isinstance(up_resp, str):
+        return WhosSearchOutcome(error=up_resp)
+    if up_resp.status != 200:
+        return WhosSearchOutcome(
+            error=f"图片上传失败（HTTP {up_resp.status}）",
+            cloudflare_blocked=_browser_text_is_cloudflare(up_resp),
+        )
+    up_payload = _parse_json_text(up_resp.text, up_resp.status)
+    if isinstance(up_payload, str):
+        return WhosSearchOutcome(error=up_payload)
+    up_data = _extract_api_data(up_payload, "上传图片")
+    if isinstance(up_data, str):
+        return WhosSearchOutcome(error=up_data)
+    raw_path = up_data["path"] if "path" in up_data else None
+    if not isinstance(raw_path, str) or not raw_path.strip():
+        return WhosSearchOutcome(error="whos.tv 未返回上传图片路径")
+
+    search_resp = await browser_request(
+        "POST",
+        WHOS_SEARCH_URL,
+        proxy=proxy,
+        headers=json_headers,
+        json_body={"path": raw_path},
+        timeout_sec=timeout,
+    )
+    if isinstance(search_resp, str):
+        return WhosSearchOutcome(error=search_resp)
+    if search_resp.status != 200:
+        return WhosSearchOutcome(
+            error=f"发起搜图失败（HTTP {search_resp.status}）",
+            cloudflare_blocked=_browser_text_is_cloudflare(search_resp),
+        )
+    search_payload = _parse_json_text(search_resp.text, search_resp.status)
+    if isinstance(search_payload, str):
+        return WhosSearchOutcome(error=search_payload)
+    search_data = _extract_api_data(search_payload, "发起搜图")
+    if isinstance(search_data, str):
+        return WhosSearchOutcome(error=search_data)
+
+    raw_url = search_data["url"] if "url" in search_data else None
+    if isinstance(raw_url, str) and raw_url.strip():
+        result_url = urljoin(WHOS_BASE_URL, raw_url.strip())
+        page_resp = await browser_request(
+            "GET",
+            result_url,
+            proxy=proxy,
+            headers={"Accept": "text/html"},
+            timeout_sec=timeout,
+        )
+        if isinstance(page_resp, str):
+            return WhosSearchOutcome(error=page_resp)
+        if page_resp.status != 200:
+            return WhosSearchOutcome(
+                error=f"拉取搜图结果页失败（HTTP {page_resp.status}）",
+                cloudflare_blocked=_browser_text_is_cloudflare(page_resp),
+            )
+        return WhosSearchOutcome(result=parse_search_result_html(page_resp.text, result_url))
+
+    data = search_data
+    for _ in range(_MAX_POLL_ATTEMPTS):
+        status = data["status"] if "status" in data else None
+        if status == 0:
+            task_id = data["id"] if "id" in data else None
+            if not isinstance(task_id, int) or task_id < 1:
+                return WhosSearchOutcome(error="whos.tv 异步搜索任务 ID 异常")
+            await asyncio.sleep(_POLL_INTERVAL_SEC)
+            poll_resp = await browser_request(
+                "GET",
+                f"{WHOS_SEARCH_INFO_URL}/{task_id}",
+                proxy=proxy,
+                headers={"Accept": "application/json", "Referer": f"{WHOS_BASE_URL}/"},
+                timeout_sec=timeout,
+            )
+            if isinstance(poll_resp, str):
+                return WhosSearchOutcome(error=poll_resp)
+            if poll_resp.status != 200:
+                return WhosSearchOutcome(
+                    error=f"轮询搜图状态失败（HTTP {poll_resp.status}）",
+                    cloudflare_blocked=_browser_text_is_cloudflare(poll_resp),
+                )
+            poll_payload = _parse_json_text(poll_resp.text, poll_resp.status)
+            if isinstance(poll_payload, str):
+                return WhosSearchOutcome(error=poll_payload)
+            poll_data = _extract_api_data(poll_payload, "轮询搜图")
+            if isinstance(poll_data, str):
+                return WhosSearchOutcome(error=poll_data)
+            data = poll_data
+            continue
+
+        if status == 2:
+            err_msg = data["msg"] if "msg" in data else "搜索失败，请重试"
+            return WhosSearchOutcome(error=err_msg if isinstance(err_msg, str) and err_msg else "搜索失败，请重试")
+
+        raw_html = data["html"] if "html" in data else None
+        raw_share = data["share_url"] if "share_url" in data else ""
+        if isinstance(raw_html, str):
+            share_url = raw_share if isinstance(raw_share, str) and raw_share else WHOS_BASE_URL
+            return WhosSearchOutcome(result=parse_search_result_html(raw_html, share_url))
+        return WhosSearchOutcome(error="whos.tv 返回了无法解析的搜图结果")
+
+    return WhosSearchOutcome(error="whos.tv 搜图轮询超时，请稍后重试")
+
+
+async def search_image_on_whos(
+    image_bytes: bytes,
+    *,
+    proxy: str = "",
+    timeout: float = 30.0,
+    use_browser: bool = False,
+) -> WhosSearchResult | str:
+    """调用 whos.tv V2 搜图接口；命中 Cloudflare 且开启时升级到浏览器。"""
+    outcome = await _search_image_via_httpx(image_bytes, proxy=proxy, timeout=timeout)
+    if outcome.result is not None:
+        return outcome.result
+    if use_browser and outcome.cloudflare_blocked:
+        browser_outcome = await _search_image_via_browser(image_bytes, proxy=proxy, timeout=timeout)
+        if browser_outcome.result is not None:
+            return browser_outcome.result
+        if browser_outcome.cloudflare_blocked:
+            return "已尝试用 Playwright 通过 Cloudflare，但仍被拦截，请更换更干净的代理节点或稍后再试"
+        return browser_outcome.error or outcome.error
+    return outcome.error
