@@ -1,5 +1,5 @@
 """init"""
 
-from .models import JavDBUser
+from .models import JavDBUser, PikPakUser
 
-__all__ = ["JavDBUser"]
+__all__ = ["JavDBUser", "PikPakUser"]

@@ -10,7 +10,7 @@ from gsuid_core.utils.plugins_config.models import (
 CONFIG_DEFAULT: Dict[str, GSC] = {
     "proxy": GsStrConfig(
         title="代理地址",
-        desc="访问 whos.tv / JavDB 及拉取图片使用的代理（如 http://127.0.0.1:7890），留空表示直连",
+        desc="访问 whos.tv / JavDB / PikPak 及拉取图片使用的代理（如 http://127.0.0.1:7890），留空表示直连",
         data="",
     ),
     "cf_bypass": GsBoolConfig(
