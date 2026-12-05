@@ -10,14 +10,24 @@ from gsuid_core.utils.plugins_config.models import (
 CONFIG_DEFAULT: Dict[str, GSC] = {
     "proxy": GsStrConfig(
         title="代理地址",
-        desc="访问 whos.tv / JavDB / PikPak 及拉取图片使用的代理（如 http://127.0.0.1:7890），留空表示直连",
+        desc="访问 whos.tv / JavDB / PikPak 及拉取图片使用的代理（如 http://127.0.0.1:7890 或 socks5://...；"
+        "whos.tv 搜图需配合干净家宽/住宅代理），留空表示直连",
         data="",
     ),
-    "cf_bypass": GsBoolConfig(
-        title="使用 Playwright 尝试绕过 Cloudflare",
-        desc="访问 whos.tv 遇到 Cloudflare 质询时，改由 Playwright 真实浏览器通过验证后再请求；"
-        "需已安装 chromium（首次可执行 playwright install chromium）",
-        data=False,
+    "whos_fingerprint": GsStrConfig(
+        title="whos.tv TLS 指纹",
+        desc="访问 whos.tv 时 curl_cffi 模拟的浏览器 TLS 指纹（需自备干净家宽/住宅代理，若仍被拦截可尝试切换指纹）",
+        data="chrome136",
+        options=[
+            "chrome136",
+            "chrome131",
+            "chrome124",
+            "chrome120",
+            "safari17_0",
+            "firefox133",
+            "chrome116",
+            "chrome110",
+        ],
     ),
     "max_results": GsIntConfig(
         title="最大结果条数",

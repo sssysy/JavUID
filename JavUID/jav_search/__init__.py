@@ -13,6 +13,7 @@ from gsuid_core.utils.image.image_io import (
 )
 
 from .whos_api import (
+    DEFAULT_WHOS_FINGERPRINT,
     WhosMatchItem,
     WhosSearchResult,
     fetch_image_bytes,
@@ -79,11 +80,12 @@ async def _fetch_preview_image(
     *,
     proxy: str,
     timeout: float,
+    impersonate: str = "",
 ) -> bytes | None:
     for url in (item.cover_url, item.frame_url):
         if not url:
             continue
-        data = await fetch_image_bytes(url, proxy=proxy, timeout=timeout)
+        data = await fetch_image_bytes(url, proxy=proxy, timeout=timeout, impersonate=impersonate)
         if data is not None and sniff_image_mime(data) is not None:
             return data
     return None
@@ -108,10 +110,13 @@ async def build_direct_reply(
     *,
     proxy: str,
     timeout: float,
+    impersonate: str = "",
 ) -> list[Message]:
     """构造私聊图文回复（在番号、相似度、链接基础上附带图片）。"""
     shown = result.items[:max_results]
-    previews = await asyncio.gather(*[_fetch_preview_image(item, proxy=proxy, timeout=timeout) for item in shown])
+    previews = await asyncio.gather(
+        *[_fetch_preview_image(item, proxy=proxy, timeout=timeout, impersonate=impersonate) for item in shown]
+    )
     messages: list[Message] = [
         MessageSegment.text(f"🔍 搜图结果（共 {result.total_count} 条，展示前 {len(shown)} 条）：")
     ]
@@ -137,9 +142,9 @@ def _read_config() -> tuple[str, int, float]:
     return proxy, min(max_results, 10), timeout
 
 
-def _read_cf_bypass() -> bool:
-    raw: object = JAV_CONFIG.get_config("cf_bypass").data
-    return raw if isinstance(raw, bool) else False
+def _read_whos_fingerprint() -> str:
+    raw: object = JAV_CONFIG.get_config("whos_fingerprint").data
+    return raw.strip() if isinstance(raw, str) and raw.strip() else DEFAULT_WHOS_FINGERPRINT
 
 
 def _read_javdb_search_config() -> tuple[str, str, int, int, float, bool]:
@@ -283,13 +288,13 @@ async def jav_image_search(bot: Bot, ev: Event) -> None:
             return
 
     proxy, max_results, timeout = _read_config()
-    use_browser = _read_cf_bypass()
+    impersonate = _read_whos_fingerprint()
     image_bytes = await _load_source_image_bytes(image_source, proxy=proxy, timeout=timeout)
     if isinstance(image_bytes, str):
         await bot.send(image_bytes)
         return
 
-    result = await search_image_on_whos(image_bytes, proxy=proxy, timeout=timeout, use_browser=use_browser)
+    result = await search_image_on_whos(image_bytes, proxy=proxy, timeout=timeout, impersonate=impersonate)
     if isinstance(result, str):
         await bot.send(f"搜图失败：{result}")
         return
@@ -303,6 +308,7 @@ async def jav_image_search(bot: Bot, ev: Event) -> None:
             max_results,
             proxy=proxy,
             timeout=timeout,
+            impersonate=impersonate,
         )
         await bot.send(direct_messages)
         return
