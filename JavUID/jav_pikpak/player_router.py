@@ -13,7 +13,7 @@ from starlette.responses import Response, HTMLResponse, JSONResponse
 from gsuid_core.logger import logger
 from gsuid_core.webconsole.app_app import app
 
-from .pikpak_drive import PikPakResolvedFile, format_file_size
+from .drive_models import DriveResolvedFile, format_file_size
 from ..jav_config.jav_config import JAV_CONFIG
 from ..jav_login.login_cache import TimedLoginCache
 from ..jav_login.login_service import get_webapp_base_url
@@ -81,14 +81,14 @@ class PlayerFilePayload(TypedDict):
 
 
 @dataclass(frozen=True)
-class PikPakPlaySession:
+class MagnetPlaySession:
     """单次 WebApp 播放会话快照（受有界 TTL 缓存管理）。"""
 
     items: tuple[PlayerFilePayload, ...]
     created_at: float
 
 
-PLAY_SESSION_CACHE: TimedLoginCache[PikPakPlaySession] = TimedLoginCache(
+PLAY_SESSION_CACHE: TimedLoginCache[MagnetPlaySession] = TimedLoginCache(
     timeout=_PLAY_CACHE_TTL_SEC,
     maxsize=_PLAY_CACHE_MAXSIZE,
 )
@@ -100,7 +100,7 @@ def is_webapp_player_enabled() -> bool:
     return isinstance(raw_val, bool) and raw_val
 
 
-def _extract_extension(item: PikPakResolvedFile) -> str:
+def _extract_extension(item: DriveResolvedFile) -> str:
     candidate = item.name or item.relative_path
     suffix = Path(candidate).suffix.lstrip(".").lower()
     return suffix[:8] if suffix else ""
@@ -131,7 +131,7 @@ def _format_expire_text(raw: str) -> str:
     return cleaned[:16]
 
 
-def _build_video_qualities(item: PikPakResolvedFile, ext: str) -> list[PlayerQualityItem]:
+def _build_video_qualities(item: DriveResolvedFile, ext: str) -> list[PlayerQualityItem]:
     origin_items: list[PlayerQualityItem] = []
     transcoded_items: list[PlayerQualityItem] = []
     seen_urls: set[str] = set()
@@ -175,8 +175,8 @@ def _build_video_qualities(item: PikPakResolvedFile, ext: str) -> list[PlayerQua
     return [*origin_items, *transcoded_items]
 
 
-def build_player_file_payload(num: int, item: PikPakResolvedFile) -> PlayerFilePayload:
-    """将 PikPak 解析结果转换为前端 MD3 播放页条目结构。"""
+def build_player_file_payload(num: int, item: DriveResolvedFile) -> PlayerFilePayload:
+    """将磁力解析结果转换为前端 MD3 播放页条目结构。"""
     ext = _extract_extension(item)
     kind = _classify_file_kind(ext, item.mime_type)
     qualities = _build_video_qualities(item, ext) if kind == "video" else []
@@ -193,13 +193,13 @@ def build_player_file_payload(num: int, item: PikPakResolvedFile) -> PlayerFileP
     }
 
 
-def create_play_session(files: list[tuple[int, PikPakResolvedFile]]) -> tuple[str, str, bool]:
+def create_play_session(files: list[tuple[int, DriveResolvedFile]]) -> tuple[str, str, bool]:
     """创建有界 TTL 的在线播放会话并返回 (token, 播放页 URL, 是否已配置反代域名)。"""
     items = tuple(build_player_file_payload(num, item) for num, item in files)
     token = secrets.token_urlsafe(18)
     PLAY_SESSION_CACHE.set(
         token,
-        PikPakPlaySession(items=items, created_at=time.time()),
+        MagnetPlaySession(items=items, created_at=time.time()),
         ttl=_PLAY_CACHE_TTL_SEC,
     )
     base_url, is_configured = get_webapp_base_url()

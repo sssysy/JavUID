@@ -1,4 +1,4 @@
-"""PikPak 文件目录树数据构建与卡片渲染入口。"""
+"""磁力解析文件目录树数据构建与卡片渲染入口。"""
 
 from __future__ import annotations
 
@@ -59,15 +59,15 @@ class PikPakDirNode:
 
 @dataclass(frozen=True)
 class PikPakDirContext(CardTemplateContext):
-    """PikPak 目录树卡片 Jinja2 渲染上下文。"""
+    """磁力目录树卡片 Jinja2 渲染上下文。"""
 
     root: PikPakDirNode = field(default_factory=lambda: PikPakDirNode(name=""))
     total_count: int = 0
     total_size: str = "0 B"
     page: int = 1
     total_pages: int = 1
-    title: str = "PikPak 文件目录"
-    cmd_hint: str = "javpp获取 <编号>"
+    title: str = "磁力文件目录"
+    cmd_hint: str = "javcl获取 <编号>"
 
 
 @dataclass

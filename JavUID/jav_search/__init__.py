@@ -26,7 +26,12 @@ from .javdb_api import (
     query_javdb,
 )
 from ..jav_login.javdb_auth import normalize_base_url
-from ..jav_config.jav_config import JAV_CONFIG
+from ..jav_config.jav_config import (
+    JAV_CONFIG,
+    PROXY_TARGET_WHOS,
+    PROXY_TARGET_JAVDB,
+    get_proxy_for,
+)
 from ..utils.database.models import JavDBUser
 
 sv_jav_search = SV("Jav搜图", pm=6, area="ALL")
@@ -131,12 +136,11 @@ async def build_direct_reply(
     return messages
 
 
-def _read_config() -> tuple[str, int, float]:
-    raw_proxy: object = JAV_CONFIG.get_config("proxy").data
+def _read_config(service: str = PROXY_TARGET_WHOS) -> tuple[str, int, float]:
     raw_max: object = JAV_CONFIG.get_config("max_results").data
     raw_timeout: object = JAV_CONFIG.get_config("timeout").data
 
-    proxy = raw_proxy.strip() if isinstance(raw_proxy, str) else ""
+    proxy = get_proxy_for(service)
     max_results = raw_max if isinstance(raw_max, int) and raw_max >= 1 else 3
     timeout = float(raw_timeout) if isinstance(raw_timeout, (int, float)) and raw_timeout > 0 else 30.0
     return proxy, min(max_results, 10), timeout
@@ -148,7 +152,7 @@ def _read_whos_fingerprint() -> str:
 
 
 def _read_javdb_search_config() -> tuple[str, str, int, int, float, bool]:
-    proxy, max_results, timeout = _read_config()
+    proxy, max_results, timeout = _read_config(PROXY_TARGET_JAVDB)
     raw_base: object = JAV_CONFIG.get_config("javdb_base_url").data
     raw_magnets: object = JAV_CONFIG.get_config("max_magnets").data
     raw_share: object = JAV_CONFIG.get_config("share_javdb_cookie").data

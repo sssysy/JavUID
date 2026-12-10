@@ -7,12 +7,23 @@ import asyncio
 import secrets
 from datetime import datetime
 from dataclasses import dataclass
-from urllib.parse import urlsplit, parse_qsl, quote_plus
+from urllib.parse import urlsplit
 
 import httpx
 
 from gsuid_core.logger import logger
 
+from .drive_models import (
+    DriveMediaStream,
+    DrivePreparedJob,
+    DriveResolvedFile,
+    DriveCollectedFile,
+    DriveResolveResult,
+    format_file_size,
+    normalize_magnet_link,
+    normalize_parse_source,
+)
+from ..jav_config.jav_config import PROVIDER_PIKPAK
 from ..jav_login.pikpak_auth import (
     PIKPAK_DRIVE_HOST,
     PIKPAK_WEB_CLIENT_ID,
@@ -21,29 +32,24 @@ from ..jav_login.pikpak_auth import (
     PikPakDeviceIdentity,
     ensure_device_identity,
 )
-from ..utils.database.models import PikPakUser
-from ..jav_login.pikpak_service import ensure_pikpak_captcha, ensure_pikpak_session
+from ..utils.database.models import CloudDriveUser
+from ..jav_login.drive_service import ensure_drive_session, ensure_pikpak_captcha
 
 _BROWSER_USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 )
-_HEX_HASH_RE = re.compile(r"^[0-9a-fA-F]{40}$")
-_BASE32_HASH_RE = re.compile(r"^[A-Za-z2-7]{32}$")
 _TOKEN_EXPIRED_CODES = frozenset({16, 4121, 4122})
 _CAPTCHA_REJECTED_CODES = frozenset({9, 4002})
 _MAX_RECURSION_DEPTH = 8
 _MAX_API_ATTEMPTS = 4
 
+PikPakMediaStream = DriveMediaStream
+PikPakCollectedFile = DriveCollectedFile
+PikPakResolvedFile = DriveResolvedFile
+PikPakPreparedJob = DrivePreparedJob
+PikPakResolveResult = DriveResolveResult
 
-@dataclass(frozen=True)
-class PikPakMediaStream:
-    """PikPak 单个可用清晰度播放流。"""
-
-    label: str
-    url: str
-    expire_at: str
-    is_origin: bool
-    is_hls: bool
+_ = (format_file_size, normalize_magnet_link)
 
 
 @dataclass(frozen=True)
@@ -91,125 +97,6 @@ class PikPakTaskEntry:
     phase: str
     message: str
     file_id: str
-
-
-@dataclass(frozen=True)
-class PikPakCollectedFile:
-    """扫描临时目录后收集到的待提取直链文件。"""
-
-    file_id: str
-    name: str
-    relative_path: str
-    size: int
-    mime_type: str
-    file_extension: str
-
-
-@dataclass(frozen=True)
-class PikPakResolvedFile:
-    """已提取出 PikPak 直链的单个文件结果。"""
-
-    file_id: str
-    name: str
-    relative_path: str
-    size: int
-    mime_type: str
-    direct_url: str
-    expire_at: str
-    media_streams: tuple[PikPakMediaStream, ...] = ()
-
-
-@dataclass(frozen=True)
-class PikPakPreparedJob:
-    """离线任务完成并扫描目录后的完整文件清单（供单文件直出或多文件按编号提取）。"""
-
-    owner_user_id: str
-    owner_bot_id: str
-    account: str
-    folder_path: str
-    job_folder_id: str
-    files: list[PikPakCollectedFile]
-
-
-@dataclass(frozen=True)
-class PikPakResolveResult:
-    """一次磁链/链接离线解析的完整返回结果。"""
-
-    account: str
-    folder_path: str
-    job_folder_id: str
-    total_files: int
-    files: list[PikPakResolvedFile]
-    deleted_temp: bool
-    warnings: list[str]
-
-
-def normalize_magnet_link(raw: str) -> str:
-    """清洗磁链：仅保留 xt/dn/tr，且 xt 与 tr 绝不做百分号编码以兼容 PikPak。"""
-    cleaned = raw.strip()
-    if not cleaned.lower().startswith("magnet:?"):
-        return cleaned
-
-    parsed = urlsplit(cleaned)
-    pairs = parse_qsl(parsed.query, keep_blank_values=False)
-    xt_list: list[str] = []
-    dn_list: list[str] = []
-    tr_list: list[str] = []
-
-    for key, value in pairs:
-        lower_key = key.lower()
-        val = value.strip()
-        if not val:
-            continue
-        if lower_key == "xt":
-            xt_list.append(val)
-        elif lower_key == "dn":
-            dn_list.append(val)
-        elif lower_key == "tr":
-            tr_list.append(val)
-
-    tr_list.sort()
-    params: list[str] = []
-    for val in xt_list:
-        params.append(f"xt={val}")
-    for val in dn_list:
-        params.append(f"dn={quote_plus(val)}")
-    for val in tr_list:
-        params.append(f"tr={val}")
-
-    if not params:
-        return cleaned
-    return "magnet:?" + "&".join(params)
-
-
-def normalize_parse_source(raw: str) -> str | None:
-    """校验并标准化待离线解析的链接（支持 magnet / ed2k / http(s) / ftp / 裸 infohash）。"""
-    cleaned = raw.strip().strip("<>\"'`")
-    if not cleaned:
-        return None
-    if _HEX_HASH_RE.match(cleaned) or _BASE32_HASH_RE.match(cleaned):
-        return f"magnet:?xt=urn:btih:{cleaned}"
-    lower = cleaned.lower()
-    if lower.startswith("magnet:?"):
-        return normalize_magnet_link(cleaned)
-    if lower.startswith(("ed2k://", "http://", "https://", "ftp://")):
-        return cleaned
-    return None
-
-
-def format_file_size(size: int) -> str:
-    """将字节数格式化为易读体积文本。"""
-    if size <= 0:
-        return "未知大小"
-    units = ("B", "KB", "MB", "GB", "TB")
-    value = float(size)
-    idx = 0
-    while value >= 1024.0 and idx < len(units) - 1:
-        value /= 1024.0
-        idx += 1
-    if idx == 0:
-        return f"{int(value)} B"
-    return f"{value:.2f} {units[idx]}"
 
 
 def _parse_json_dict(raw: bytes) -> dict[str, object] | None:
@@ -469,7 +356,7 @@ def _build_drive_headers(
 class PikPakDriveClient:
     """PikPak 网盘异步客户端（内置令牌续期与接口级风控签名自动重试）。"""
 
-    def __init__(self, record: PikPakUser, *, proxy: str, timeout: float) -> None:
+    def __init__(self, record: CloudDriveUser, *, proxy: str, timeout: float) -> None:
         self._record = record
         self._proxy = proxy.strip()
         self._timeout = timeout
@@ -522,7 +409,7 @@ class PikPakDriveClient:
                         json=payload,
                     )
             except httpx.HTTPError as exc:
-                return f"请求 PikPak 网盘接口失败（请检查代理配置 proxy）：{exc}"
+                return f"请求网盘接口失败（请检查网络或代理配置）：{exc}"
 
             data = _parse_json_dict(resp.content)
             api_err = _extract_api_error(data, resp.status_code)
@@ -533,9 +420,10 @@ class PikPakDriveClient:
             last_error = f"{message} (code={error_code})" if error_code else message
 
             if resp.status_code == 401 or error_code in _TOKEN_EXPIRED_CODES:
-                refreshed = await ensure_pikpak_session(
+                refreshed = await ensure_drive_session(
                     self._record.user_id,
                     self._record.bot_id,
+                    PROVIDER_PIKPAK,
                     force_refresh=True,
                 )
                 if isinstance(refreshed, str):
@@ -558,9 +446,9 @@ class PikPakDriveClient:
                 await asyncio.sleep(2.0)
                 continue
 
-            return f"PikPak 接口返回错误：{last_error}"
+            return f"网盘接口返回错误：{last_error}"
 
-        return f"PikPak 接口请求失败：{last_error}"
+        return f"网盘接口请求失败：{last_error}"
 
     async def list_files(self, parent_id: str) -> list[PikPakFileEntry] | str:
         filters = json.dumps(
@@ -626,7 +514,7 @@ class PikPakDriveClient:
         for item in siblings:
             if item.is_folder and item.name == name:
                 return item
-        return f"创建 PikPak 文件夹「{name}」失败：未返回目录 ID"
+        return f"创建文件夹「{name}」失败：未返回目录 ID"
 
     async def ensure_folder_path(self, folder_path: str) -> tuple[str, list[str]] | str:
         parts = [seg.strip() for seg in re.split(r"[/\\]+", folder_path) if seg.strip()]
@@ -758,7 +646,7 @@ class PikPakDriveClient:
             if remaining <= 0:
                 if last_err:
                     return f"获取文件直链超时：{last_err}"
-                return "获取文件直链超时：PikPak 返回的直链为空"
+                return "获取文件直链超时：网盘返回的直链为空"
             await asyncio.sleep(min(poll_interval, remaining))
 
     async def collect_files_recursive(
@@ -876,7 +764,7 @@ async def _wait_for_transferred_files(
             current_task = await _lookup_task(client, task.task_id)
             if isinstance(current_task, PikPakTaskEntry):
                 if current_task.phase == "PHASE_TYPE_ERROR":
-                    reason = current_task.message or "PikPak 云端离线任务失败"
+                    reason = current_task.message or "云端离线任务失败"
                     return f"离线任务失败：{reason}"
                 if current_task.phase == "PHASE_TYPE_COMPLETE":
                     if items:
@@ -895,14 +783,14 @@ async def _wait_for_transferred_files(
             if items:
                 return items
             return (
-                f"等待 PikPak 离线完成超时（{int(parse_timeout)} 秒）。"
-                f"若是冷门无云端缓存的资源，文件仍在 PikPak 后台下载中，稍后可在网盘目录查看。"
+                f"等待云端离线完成超时（{int(parse_timeout)} 秒）。"
+                "若是冷门无云端缓存的资源，文件仍在网盘后台下载中，稍后可在网盘目录查看。"
             )
         await asyncio.sleep(min(poll_interval, remaining))
 
 
 async def submit_and_collect_pikpak_link(
-    record: PikPakUser,
+    record: CloudDriveUser,
     raw_link: str,
     *,
     root_folder: str,
@@ -910,17 +798,17 @@ async def submit_and_collect_pikpak_link(
     timeout: float,
     parse_timeout: float,
     poll_interval: float,
-) -> PikPakPreparedJob | str:
+) -> DrivePreparedJob | str:
     """提交离线任务、等待云端缓存完成并返回目标目录内的完整文件列表。"""
     source_url = normalize_parse_source(raw_link)
     if source_url is None:
-        return "链接格式不支持，请提供 magnet:? 磁链、40位 InfoHash、ed2k:// 或 http(s):// 下载链接。"
+        return "链接格式不支持，请提供 magnet:? 磁链、40位 InfoHash、ed2k://、thunder:// 或 http(s):// 下载链接。"
 
     client = PikPakDriveClient(record, proxy=proxy, timeout=timeout)
 
     root_res = await client.ensure_folder_path(root_folder)
     if isinstance(root_res, str):
-        return f"准备 PikPak 解析目录失败：{root_res}"
+        return f"准备磁力解析目录失败：{root_res}"
     root_id, root_parts = root_res
 
     job_folder_name = f"job-{datetime.now().strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(2)}"
@@ -934,7 +822,7 @@ async def submit_and_collect_pikpak_link(
     task_or_err = await client.create_offline_task(source_url, job_folder.file_id)
     if isinstance(task_or_err, str):
         await client.delete_files([job_folder.file_id])
-        return f"提交 PikPak 离线任务失败：{task_or_err}"
+        return f"提交离线解析任务失败：{task_or_err}"
 
     collected_or_err = await _wait_for_transferred_files(
         client,
@@ -947,9 +835,10 @@ async def submit_and_collect_pikpak_link(
         return collected_or_err
 
     if not collected_or_err:
-        return "PikPak 离线任务已完成，但目标目录中未检测到可用文件。"
+        return "离线任务已完成，但目标目录中未检测到可用文件。"
 
-    return PikPakPreparedJob(
+    return DrivePreparedJob(
+        provider=PROVIDER_PIKPAK,
         owner_user_id=record.user_id,
         owner_bot_id=record.bot_id,
         account=client.account,
@@ -960,15 +849,15 @@ async def submit_and_collect_pikpak_link(
 
 
 async def fetch_pikpak_direct_links(
-    record: PikPakUser,
-    items: list[PikPakCollectedFile],
+    record: CloudDriveUser,
+    items: list[DriveCollectedFile],
     *,
     proxy: str,
     timeout: float,
-) -> tuple[list[PikPakResolvedFile], list[str]]:
-    """按需为选中的文件列表逐个拉取新鲜 PikPak 直链。"""
+) -> tuple[list[DriveResolvedFile], list[str]]:
+    """按需为选中的文件列表逐个拉取新鲜直链。"""
     client = PikPakDriveClient(record, proxy=proxy, timeout=timeout)
-    resolved_files: list[PikPakResolvedFile] = []
+    resolved_files: list[DriveResolvedFile] = []
     warnings: list[str] = []
 
     for idx, item in enumerate(items):
@@ -980,10 +869,10 @@ async def fetch_pikpak_direct_links(
             continue
         direct_url, expire_at = detail.best_download_url()
         if not direct_url:
-            warnings.append(f"{item.name}：PikPak 返回的直链为空")
+            warnings.append(f"{item.name}：网盘返回的直链为空")
             continue
         resolved_files.append(
-            PikPakResolvedFile(
+            DriveResolvedFile(
                 file_id=item.file_id,
                 name=detail.name or item.name,
                 relative_path=item.relative_path,
@@ -998,19 +887,19 @@ async def fetch_pikpak_direct_links(
 
 
 async def delete_pikpak_folder(
-    record: PikPakUser,
+    record: CloudDriveUser,
     folder_id: str,
     *,
     proxy: str,
     timeout: float,
 ) -> str | None:
-    """清理指定 PikPak 临时目录（先移入回收站再彻底删除）。"""
+    """清理指定临时目录（先移入回收站再彻底删除）。"""
     client = PikPakDriveClient(record, proxy=proxy, timeout=timeout)
     return await client.delete_files([folder_id])
 
 
 async def resolve_pikpak_link(
-    record: PikPakUser,
+    record: CloudDriveUser,
     raw_link: str,
     *,
     root_folder: str,
@@ -1020,7 +909,7 @@ async def resolve_pikpak_link(
     poll_interval: float,
     max_files: int,
     auto_delete: bool,
-) -> PikPakResolveResult | str:
+) -> DriveResolveResult | str:
     """一次性执行提交、等待与提取直链（供单次直出或外部直接调用）。"""
     prepared = await submit_and_collect_pikpak_link(
         record,
@@ -1043,7 +932,7 @@ async def resolve_pikpak_link(
     )
     if not resolved_files:
         detail_hint = "；".join(warnings[:2]) if warnings else "未获取到有效下载直链"
-        return f"提取 PikPak 文件直链失败：{detail_hint}"
+        return f"提取文件直链失败：{detail_hint}"
 
     deleted_temp = False
     if auto_delete:
@@ -1053,7 +942,8 @@ async def resolve_pikpak_link(
         else:
             warnings.append(f"清理临时目录失败：{del_err}")
 
-    return PikPakResolveResult(
+    return DriveResolveResult(
+        provider=PROVIDER_PIKPAK,
         account=prepared.account,
         folder_path=prepared.folder_path,
         job_folder_id=prepared.job_folder_id,

@@ -2,17 +2,36 @@ from typing import Dict
 
 from gsuid_core.utils.plugins_config.models import (
     GSC,
+    GsDivider,
     GsIntConfig,
     GsStrConfig,
     GsBoolConfig,
+    GsListStrConfig,
 )
 
 CONFIG_DEFAULT: Dict[str, GSC] = {
+    "divider_network": GsDivider(
+        title="网络与代理",
+        desc="代理地址、分服务代理策略与网络超时配置",
+        data="网络与代理",
+    ),
     "proxy": GsStrConfig(
         title="代理地址",
-        desc="访问 whos.tv / JavDB / PikPak 及拉取图片使用的代理（如 http://127.0.0.1:7890 或 socks5://...；"
-        "whos.tv 搜图需配合干净家宽/住宅代理），留空表示直连",
+        desc="访问勾选服务及拉取图片使用的代理（如 http://127.0.0.1:7890 或 socks5://...；"
+        "whos.tv 搜图需配合干净家宽/住宅代理），留空表示全部直连",
         data="",
+    ),
+    "proxy_targets": GsListStrConfig(
+        title="启用代理的服务",
+        desc="勾选需要通过上方代理地址访问的服务，未勾选的服务将直连（国内网盘建议保持直连）",
+        data=["whos.tv", "JavDB", "PikPak"],
+        options=["whos.tv", "JavDB", "PikPak", "光鸭云盘"],
+    ),
+    "timeout": GsIntConfig(
+        title="请求超时（秒）",
+        desc="上传图片与访问外部站点的超时时间",
+        data=30,
+        max_value=120,
     ),
     "whos_fingerprint": GsStrConfig(
         title="whos.tv TLS 指纹",
@@ -28,6 +47,11 @@ CONFIG_DEFAULT: Dict[str, GSC] = {
             "chrome116",
             "chrome110",
         ],
+    ),
+    "divider_search": GsDivider(
+        title="搜图与搜车",
+        desc="以图搜番与 JavDB 番号检索配置",
+        data="搜图与搜车",
     ),
     "max_results": GsIntConfig(
         title="最大结果条数",
@@ -46,16 +70,15 @@ CONFIG_DEFAULT: Dict[str, GSC] = {
         desc="发起查询的用户本人未登录时，是否回退共用数据库中已保存的有效 Cookie",
         data=True,
     ),
-    "timeout": GsIntConfig(
-        title="请求超时（秒）",
-        desc="上传图片与访问外部站点的超时时间",
-        data=30,
-        max_value=120,
-    ),
     "javdb_base_url": GsStrConfig(
         title="JavDB 站点地址",
         desc="JavDB 基础域名（默认 https://javdb.com，可改为可用镜像站）",
         data="https://javdb.com",
+    ),
+    "divider_webapp": GsDivider(
+        title="WebApp 登录与在线播放",
+        desc="WebApp 反代地址、登录页及磁力在线播放页配置",
+        data="WebApp 登录与在线播放",
     ),
     "login_url": GsStrConfig(
         title="WebApp 登录地址",
@@ -78,9 +101,31 @@ CONFIG_DEFAULT: Dict[str, GSC] = {
         data=180,
         max_value=600,
     ),
+    "pikpak_webapp_player": GsBoolConfig(
+        title="通过 WebApp 地址在线观看磁力",
+        desc="开启后启用内置在线播放页（复用 login_url 地址），解析结果仅发送播放页链接；"
+        "关闭时直接发送网盘原始直链",
+        data=False,
+    ),
+    "divider_magnet": GsDivider(
+        title="磁力解析",
+        desc="选择默认使用的磁力解析网盘渠道",
+        data="磁力解析",
+    ),
+    "magnet_provider": GsStrConfig(
+        title="磁力解析渠道",
+        desc="选择执行磁力解析时使用的网盘账号渠道（PikPak 使用 javpp登录，光鸭云盘使用 javgy登录）",
+        data="PikPak",
+        options=["PikPak", "光鸭云盘"],
+    ),
+    "divider_pikpak": GsDivider(
+        title="PikPak 配置",
+        desc="PikPak 磁力离线解析相关参数",
+        data="PikPak 配置",
+    ),
     "pikpak_root_folder": GsStrConfig(
         title="PikPak 解析根目录",
-        desc="离线解析保存的网盘目录路径（支持多级如 My Pack/JavUID，留空则存到默认目录）",
+        desc="离线解析保存的 PikPak 目录路径（支持多级如 My Pack/JavUID，留空则存到默认目录）",
         data="JavUID",
     ),
     "pikpak_parse_timeout": GsIntConfig(
@@ -97,13 +142,13 @@ CONFIG_DEFAULT: Dict[str, GSC] = {
     ),
     "pikpak_max_files": GsIntConfig(
         title="PikPak 单次最多提取直链数",
-        desc="单次 javpp获取 批量提取直链的上限（默认 5，避免高频触发限流）",
+        desc="单次 javcl获取 批量提取直链的上限（默认 5，避免高频触发限流）",
         data=5,
         max_value=20,
     ),
     "pikpak_auto_delete": GsBoolConfig(
         title="PikPak 单文件解析后删除临时目录",
-        desc="仅对单文件直出模式生效；多文件目录树模式请保留以便按编号提取，用完可执行 javpp清理",
+        desc="仅对单文件直出模式生效；多文件目录树模式请保留以便按编号提取，用完可执行 javcl清理",
         data=False,
     ),
     "share_pikpak_account": GsBoolConfig(
@@ -111,10 +156,47 @@ CONFIG_DEFAULT: Dict[str, GSC] = {
         desc="发起解析的用户本人未登录 PikPak 时，是否回退共用数据库中已保存的有效 PikPak 账号",
         data=False,
     ),
-    "pikpak_webapp_player": GsBoolConfig(
-        title="通过 WebApp 地址在线观看磁力",
-        desc="开启后启用内置在线播放页（复用 login_url 地址），解析结果仅发送播放页链接；"
-        "关闭时直接发送 PikPak 原始直链",
+    "divider_guangyapan": GsDivider(
+        title="光鸭云盘配置",
+        desc="光鸭云盘磁力离线解析相关参数",
+        data="光鸭云盘配置",
+    ),
+    "guangyapan_client_id": GsStrConfig(
+        title="光鸭云盘 Client ID",
+        desc="光鸭云盘接口使用的客户端 ID（默认使用桌面端公共 ID：atcFkeidp8ndm9yC）",
+        data="atcFkeidp8ndm9yC",
+    ),
+    "guangyapan_root_folder": GsStrConfig(
+        title="光鸭云盘解析根目录",
+        desc="离线解析保存的光鸭云盘目录路径（支持多级如 JavUID/Cache，留空则存到根目录）",
+        data="JavUID",
+    ),
+    "guangyapan_parse_timeout": GsIntConfig(
+        title="光鸭云盘解析超时（秒）",
+        desc="等待光鸭云盘完成离线缓存的最长时间（默认 120 秒）",
+        data=120,
+        max_value=600,
+    ),
+    "guangyapan_poll_interval": GsIntConfig(
+        title="光鸭云盘轮询间隔（秒）",
+        desc="等待离线完成时查询任务与目录状态的间隔（默认 3 秒）",
+        data=3,
+        max_value=30,
+    ),
+    "guangyapan_max_files": GsIntConfig(
+        title="光鸭云盘单次最多提取直链数",
+        desc="单次 javcl获取 批量提取直链的上限（默认 5，避免高频触发限流）",
+        data=5,
+        max_value=20,
+    ),
+    "guangyapan_auto_delete": GsBoolConfig(
+        title="光鸭云盘单文件解析后删除临时目录",
+        desc="仅对单文件直出模式生效；多文件目录树模式请保留以便按编号提取，用完可执行 javcl清理",
+        data=False,
+    ),
+    "share_guangyapan_account": GsBoolConfig(
+        title="共用有效光鸭云盘账号",
+        desc="发起解析的用户本人未登录光鸭云盘时，是否回退共用数据库中已保存的有效光鸭云盘账号",
         data=False,
     ),
 }

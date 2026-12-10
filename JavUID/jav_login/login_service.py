@@ -14,7 +14,11 @@ from gsuid_core.utils.cookie_manager.qrlogin import get_qrcode_base64
 
 from .javdb_auth import JavDBSessionDraft, normalize_base_url
 from .login_cache import TimedLoginCache
-from ..jav_config.jav_config import JAV_CONFIG
+from ..jav_config.jav_config import (
+    JAV_CONFIG,
+    PROXY_TARGET_JAVDB,
+    get_proxy_for,
+)
 from ..utils.resource.RESOURCE_PATH import QR_PATH
 
 LOGIN_POLL_INTERVAL = 1.0
@@ -48,12 +52,11 @@ class JavLoginState:
 
 def read_login_config() -> tuple[str, str, float, int]:
     """读取代理、JavDB 基础地址、请求超时与登录会话 TTL。"""
-    raw_proxy: object = JAV_CONFIG.get_config("proxy").data
     raw_base: object = JAV_CONFIG.get_config("javdb_base_url").data
     raw_timeout: object = JAV_CONFIG.get_config("timeout").data
     raw_ttl: object = JAV_CONFIG.get_config("login_ttl").data
 
-    proxy = raw_proxy.strip() if isinstance(raw_proxy, str) else ""
+    proxy = get_proxy_for(PROXY_TARGET_JAVDB)
     base_url = normalize_base_url(raw_base if isinstance(raw_base, str) else "")
     timeout = float(raw_timeout) if isinstance(raw_timeout, (int, float)) and raw_timeout > 0 else 30.0
     ttl = raw_ttl if isinstance(raw_ttl, int) and 30 <= raw_ttl <= 600 else 180

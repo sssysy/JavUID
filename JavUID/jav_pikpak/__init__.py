@@ -10,12 +10,15 @@ from gsuid_core.models import Event, Message
 from gsuid_core.segment import MessageSegment
 
 from . import player_router
-from .pikpak_drive import (
-    PikPakResolvedFile,
-    PikPakCollectedFile,
+from .drive_models import (
+    DrivePreparedJob,
+    DriveResolvedFile,
+    DriveCollectedFile,
     format_file_size,
-    delete_pikpak_folder,
     normalize_parse_source,
+)
+from .pikpak_drive import (
+    delete_pikpak_folder,
     fetch_pikpak_direct_links,
     submit_and_collect_pikpak_link,
 )
@@ -25,54 +28,73 @@ from ..utils.render import (
     render_pikpak_dir_image,
 )
 from .player_router import create_play_session, is_webapp_player_enabled
-from ..jav_config.jav_config import JAV_CONFIG
+from .guangyapan_drive import (
+    delete_guangyapan_folder,
+    fetch_guangyapan_direct_links,
+    submit_and_collect_guangyapan_link,
+)
+from ..jav_config.jav_config import (
+    JAV_CONFIG,
+    PROVIDER_GUANGYAPAN,
+    DriveProvider,
+    get_provider_login_cmd,
+    get_proxy_for_provider,
+    get_provider_display_name,
+    get_selected_magnet_provider,
+)
 from ..jav_login.login_cache import TimedLoginCache
-from ..utils.database.models import PikPakUser
-from ..jav_login.pikpak_service import ensure_pikpak_session
+from ..utils.database.models import CloudDriveUser
+from ..jav_login.drive_service import ensure_drive_session
 
-# 纯副作用引用：确保加载 jav_pikpak 时向共享 FastAPI app 注册播放页路由
+# 纯副作用引用：确保加载模块时向共享 FastAPI app 注册播放页路由
 _ = player_router
 
-sv_pikpak_parse = SV("JavPikPak解析", pm=6, area="ALL")
+sv_magnet_parse = SV("Jav磁力解析", pm=6, area="ALL")
 
 _DIR_KV_RE = re.compile(r"^(?:目录|文件夹|dir|folder)[:=](.+)$", re.IGNORECASE)
 _RANGE_RE = re.compile(r"^(\d+)\s*[-~到]\s*(\d+)$")
 _DIR_CACHE_TTL_SEC = 1800.0
 
-_DIR_SESSION_CACHE: TimedLoginCache[PikPakDirSession] = TimedLoginCache(
-    timeout=_DIR_CACHE_TTL_SEC,
-    maxsize=128,
-)
-
 
 @dataclass(frozen=True)
-class PikPakDirSession:
-    """单次多文件解析后的内存目录快照（编号 1..N 与 files[0..N-1] 一一对应）。"""
+class MagnetDirSession:
+    """单次多文件磁力解析后的内存目录快照（编号 1..N 与 files[0..N-1] 一一对应）。"""
 
+    provider: DriveProvider
     owner_user_id: str
     owner_bot_id: str
     account: str
     folder_path: str
     job_folder_id: str
-    files: list[PikPakCollectedFile]
+    files: list[DriveCollectedFile]
+
+
+_DIR_SESSION_CACHE: TimedLoginCache[MagnetDirSession] = TimedLoginCache(
+    timeout=_DIR_CACHE_TTL_SEC,
+    maxsize=128,
+)
 
 
 def _session_key(user_id: str, bot_id: str) -> str:
     return f"{bot_id}:{user_id}"
 
 
-def _read_parse_config() -> tuple[str, float, str, float, float, int, bool, bool, bool]:
-    raw_proxy: object = JAV_CONFIG.get_config("proxy").data
+def _read_provider_parse_config(
+    provider: DriveProvider,
+) -> tuple[str, float, str, float, float, int, bool, bool, bool]:
+    prefix = "guangyapan" if provider == PROVIDER_GUANGYAPAN else "pikpak"
+    share_key = "share_guangyapan_account" if provider == PROVIDER_GUANGYAPAN else "share_pikpak_account"
+
     raw_timeout: object = JAV_CONFIG.get_config("timeout").data
-    raw_root_folder: object = JAV_CONFIG.get_config("pikpak_root_folder").data
-    raw_parse_timeout: object = JAV_CONFIG.get_config("pikpak_parse_timeout").data
-    raw_poll_interval: object = JAV_CONFIG.get_config("pikpak_poll_interval").data
-    raw_max_files: object = JAV_CONFIG.get_config("pikpak_max_files").data
-    raw_auto_delete: object = JAV_CONFIG.get_config("pikpak_auto_delete").data
-    raw_share: object = JAV_CONFIG.get_config("share_pikpak_account").data
+    raw_root_folder: object = JAV_CONFIG.get_config(f"{prefix}_root_folder").data
+    raw_parse_timeout: object = JAV_CONFIG.get_config(f"{prefix}_parse_timeout").data
+    raw_poll_interval: object = JAV_CONFIG.get_config(f"{prefix}_poll_interval").data
+    raw_max_files: object = JAV_CONFIG.get_config(f"{prefix}_max_files").data
+    raw_auto_delete: object = JAV_CONFIG.get_config(f"{prefix}_auto_delete").data
+    raw_share: object = JAV_CONFIG.get_config(share_key).data
     raw_forward: object = JAV_CONFIG.get_config("login_forward").data
 
-    proxy = raw_proxy.strip() if isinstance(raw_proxy, str) else ""
+    proxy = get_proxy_for_provider(provider)
     timeout = float(raw_timeout) if isinstance(raw_timeout, (int, float)) and raw_timeout > 0 else 30.0
     root_folder = raw_root_folder.strip() if isinstance(raw_root_folder, str) else "JavUID"
     parse_timeout = (
@@ -129,7 +151,7 @@ def parse_index_selection(raw_text: str, total: int, max_count: int) -> list[int
     """解析用户输入的编号选择（支持 3 / 1 2 5 / 1,3,5 / 1-3），返回去重后的 1-based 编号列表。"""
     cleaned = raw_text.strip()
     if not cleaned:
-        return f"请输入文件编号（范围 1～{total}），例如：javpp获取 1 或 javpp获取 1-3"
+        return f"请输入文件编号（范围 1～{total}），例如：javcl获取 1 或 javcl获取 1-3"
 
     parts = [seg.strip() for seg in re.split(r"[\s,，、]+", cleaned) if seg.strip()]
     selected: list[int] = []
@@ -168,31 +190,103 @@ def parse_index_selection(raw_text: str, total: int, max_count: int) -> list[int
     return selected
 
 
-async def _resolve_pikpak_account(
+async def _resolve_drive_account(
     user_id: str,
     bot_id: str,
+    provider: DriveProvider,
     *,
     share_account: bool,
-) -> PikPakUser | str:
-    own = await PikPakUser.get_by_user(user_id, bot_id)
+) -> CloudDriveUser | str:
+    own = await CloudDriveUser.get_by_user(user_id, bot_id, provider)
     if own is not None and own.refresh_token:
-        return await ensure_pikpak_session(user_id, bot_id)
+        return await ensure_drive_session(user_id, bot_id, provider)
 
     if share_account:
-        shared = await PikPakUser.get_any_valid()
+        shared = await CloudDriveUser.get_any_valid(provider)
         if shared is not None and shared.refresh_token:
-            return await ensure_pikpak_session(shared.user_id, shared.bot_id)
+            return await ensure_drive_session(shared.user_id, shared.bot_id, provider)
 
-    return "您尚未登录 PikPak，请先发送 javpp登录 或 javpikpak登录 扫码登录。"
+    display_name = get_provider_display_name(provider)
+    login_cmd = get_provider_login_cmd(provider)
+    return f"当前磁力解析账号尚未登录（渠道：{display_name}），请先发送 {login_cmd} 扫码登录。"
+
+
+async def _submit_and_collect(
+    provider: DriveProvider,
+    record: CloudDriveUser,
+    raw_link: str,
+    *,
+    root_folder: str,
+    proxy: str,
+    timeout: float,
+    parse_timeout: float,
+    poll_interval: float,
+) -> DrivePreparedJob | str:
+    if provider == PROVIDER_GUANGYAPAN:
+        return await submit_and_collect_guangyapan_link(
+            record,
+            raw_link,
+            root_folder=root_folder,
+            proxy=proxy,
+            timeout=timeout,
+            parse_timeout=parse_timeout,
+            poll_interval=poll_interval,
+        )
+    return await submit_and_collect_pikpak_link(
+        record,
+        raw_link,
+        root_folder=root_folder,
+        proxy=proxy,
+        timeout=timeout,
+        parse_timeout=parse_timeout,
+        poll_interval=poll_interval,
+    )
+
+
+async def _fetch_direct_links(
+    provider: DriveProvider,
+    record: CloudDriveUser,
+    items: list[DriveCollectedFile],
+    *,
+    proxy: str,
+    timeout: float,
+) -> tuple[list[DriveResolvedFile], list[str]]:
+    if provider == PROVIDER_GUANGYAPAN:
+        return await fetch_guangyapan_direct_links(
+            record,
+            items,
+            proxy=proxy,
+            timeout=timeout,
+            fetch_streams=is_webapp_player_enabled(),
+        )
+    return await fetch_pikpak_direct_links(
+        record,
+        items,
+        proxy=proxy,
+        timeout=timeout,
+    )
+
+
+async def _delete_temp_folder(
+    provider: DriveProvider,
+    record: CloudDriveUser,
+    folder_id: str,
+    *,
+    proxy: str,
+    timeout: float,
+) -> str | None:
+    if provider == PROVIDER_GUANGYAPAN:
+        return await delete_guangyapan_folder(record, folder_id, proxy=proxy, timeout=timeout)
+    return await delete_pikpak_folder(record, folder_id, proxy=proxy, timeout=timeout)
 
 
 def _format_links_nodes(
     *,
-    files: list[tuple[int, PikPakResolvedFile]],
+    files: list[tuple[int, DriveResolvedFile]],
     warnings: list[str],
     deleted_temp: bool = False,
 ) -> list[Message]:
-    header = "[JavUID] PikPak 直链获取完成（已自动清理临时目录）" if deleted_temp else "[JavUID] PikPak 直链获取完成"
+    header = "[JavUID] 磁力直链获取完成（已自动清理临时目录）" if deleted_temp else "[JavUID] 磁力直链获取完成"
     nodes: list[Message] = [MessageSegment.text(header)]
 
     for num, item in files:
@@ -212,13 +306,13 @@ def _format_links_nodes(
 
 def _format_webapp_play_text(
     *,
-    files: list[tuple[int, PikPakResolvedFile]],
+    files: list[tuple[int, DriveResolvedFile]],
     play_url: str,
     is_configured: bool,
     warnings: list[str],
     deleted_temp: bool = False,
 ) -> str:
-    header = "[JavUID] PikPak 解析完成（已自动清理临时目录）" if deleted_temp else "[JavUID] PikPak 解析完成"
+    header = "[JavUID] 磁力解析完成（已自动清理临时目录）" if deleted_temp else "[JavUID] 磁力解析完成"
     lines = [header]
     if len(files) == 1:
         _, item = files[0]
@@ -236,7 +330,7 @@ def _format_webapp_play_text(
 async def _send_direct_links(
     bot: Bot,
     *,
-    files: list[tuple[int, PikPakResolvedFile]],
+    files: list[tuple[int, DriveResolvedFile]],
     warnings: list[str],
     deleted_temp: bool = False,
     at_sender: bool = False,
@@ -264,7 +358,7 @@ async def _send_direct_links(
 async def _send_directory_pages(
     bot: Bot,
     ev: Event,
-    session: PikPakDirSession,
+    session: MagnetDirSession,
     *,
     page: int,
     use_forward: bool,
@@ -299,18 +393,19 @@ async def _send_directory_pages(
     segments: list[Message] = [
         MessageSegment.image(first_img),
         MessageSegment.text(
-            f"[JavUID] 当前第 {current_page}/{total_pages} 页，发送 javpp目录 <页码> 翻页，javpp获取 <编号> 取直链。"
+            f"[JavUID] 当前第 {current_page}/{total_pages} 页，发送 javcl目录 <页码> 翻页，javcl获取 <编号> 取直链。"
         ),
     ]
     await bot.send(segments, at_sender=at_sender)
 
 
-@sv_pikpak_parse.on_command(
-    ("pp解析", "PP解析", "pikpak解析", "PikPak解析"),
+@sv_magnet_parse.on_command(
+    ("磁力解析", "cl解析", "CL解析"),
     block=True,
 )
-async def jav_pikpak_parse_cmd(bot: Bot, ev: Event) -> None:
+async def jav_magnet_parse_cmd(bot: Bot, ev: Event) -> None:
     at_sender = ev.group_id is not None
+    provider = get_selected_magnet_provider()
     (
         proxy,
         timeout,
@@ -321,13 +416,13 @@ async def jav_pikpak_parse_cmd(bot: Bot, ev: Event) -> None:
         auto_delete,
         share_account,
         use_forward,
-    ) = _read_parse_config()
+    ) = _read_provider_parse_config(provider)
 
     raw_link, target_folder = parse_command_args(ev.text, default_folder)
     if not raw_link:
         await bot.send(
-            "[JavUID] 用法：javpp解析 <磁链/InfoHash/下载链接>\n"
-            "可选临时指定目录：javpp解析 目录=My Pack/JavUID <链接>\n"
+            "[JavUID] 用法：javcl解析 <磁链/InfoHash/下载链接>\n"
+            "可选临时指定目录：javcl解析 目录=JavUID <链接>\n"
             f"当前默认保存目录：{default_folder or '默认下载目录'}",
             at_sender=at_sender,
         )
@@ -335,14 +430,15 @@ async def jav_pikpak_parse_cmd(bot: Bot, ev: Event) -> None:
 
     if normalize_parse_source(raw_link) is None:
         await bot.send(
-            "[JavUID] 无法识别该链接，请提供 magnet:? 磁链、40位 InfoHash、ed2k:// 或 http(s):// 链接。",
+            "[JavUID] 无法识别该链接，请提供 magnet:? 磁链、40位 InfoHash、ed2k://、thunder:// 或 http(s):// 链接。",
             at_sender=at_sender,
         )
         return
 
-    account_or_err = await _resolve_pikpak_account(
+    account_or_err = await _resolve_drive_account(
         ev.user_id,
         ev.bot_id,
+        provider,
         share_account=share_account,
     )
     if isinstance(account_or_err, str):
@@ -351,11 +447,12 @@ async def jav_pikpak_parse_cmd(bot: Bot, ev: Event) -> None:
 
     folder_tip = target_folder or "默认下载目录"
     await bot.send(
-        f"[JavUID] 已向 PikPak 提交解析任务（保存至：{folder_tip}），正在等待云端缓存...",
+        f"[JavUID] 已提交磁力解析任务（保存至：{folder_tip}），正在等待云端缓存...",
         at_sender=at_sender,
     )
 
-    prepared = await submit_and_collect_pikpak_link(
+    prepared = await _submit_and_collect(
+        provider,
         account_or_err,
         raw_link,
         root_folder=target_folder,
@@ -365,12 +462,13 @@ async def jav_pikpak_parse_cmd(bot: Bot, ev: Event) -> None:
         poll_interval=poll_interval,
     )
     if isinstance(prepared, str):
-        logger.warning(f"[JavUID·PikPak] 解析失败 user_id={ev.user_id}: {prepared}")
+        logger.warning(f"[JavUID·磁力解析] 解析失败 provider={provider} user_id={ev.user_id}: {prepared}")
         await bot.send(f"[JavUID] {prepared}", at_sender=at_sender)
         return
 
     ordered_files = order_files_by_tree(prepared.files)
-    session = PikPakDirSession(
+    session = MagnetDirSession(
+        provider=prepared.provider,
         owner_user_id=prepared.owner_user_id,
         owner_bot_id=prepared.owner_bot_id,
         account=prepared.account,
@@ -382,7 +480,8 @@ async def jav_pikpak_parse_cmd(bot: Bot, ev: Event) -> None:
 
     # 单文件磁链直接一步出直链，省去二次输入编号
     if len(ordered_files) == 1:
-        resolved_files, warnings = await fetch_pikpak_direct_links(
+        resolved_files, warnings = await _fetch_direct_links(
+            provider,
             account_or_err,
             ordered_files,
             proxy=proxy,
@@ -390,12 +489,13 @@ async def jav_pikpak_parse_cmd(bot: Bot, ev: Event) -> None:
         )
         if not resolved_files:
             detail_hint = "；".join(warnings[:2]) if warnings else "未获取到有效下载直链"
-            await bot.send(f"[JavUID] 提取 PikPak 直链失败：{detail_hint}", at_sender=at_sender)
+            await bot.send(f"[JavUID] 提取磁力直链失败：{detail_hint}", at_sender=at_sender)
             return
 
         deleted_temp = False
         if auto_delete:
-            del_err = await delete_pikpak_folder(
+            del_err = await _delete_temp_folder(
+                provider,
                 account_or_err,
                 prepared.job_folder_id,
                 proxy=proxy,
@@ -408,7 +508,9 @@ async def jav_pikpak_parse_cmd(bot: Bot, ev: Event) -> None:
         else:
             _DIR_SESSION_CACHE.set(cache_key, session, ttl=_DIR_CACHE_TTL_SEC)
 
-        logger.info(f"[JavUID·PikPak] 单文件解析完成 user_id={ev.user_id} folder={prepared.folder_path}")
+        logger.info(
+            f"[JavUID·磁力解析] 单文件解析完成 provider={provider} user_id={ev.user_id} folder={prepared.folder_path}"
+        )
         await _send_direct_links(
             bot,
             files=[(1, resolved_files[0])],
@@ -420,7 +522,8 @@ async def jav_pikpak_parse_cmd(bot: Bot, ev: Event) -> None:
 
     _DIR_SESSION_CACHE.set(cache_key, session, ttl=_DIR_CACHE_TTL_SEC)
     logger.info(
-        f"[JavUID·PikPak] 多文件解析完成 user_id={ev.user_id} folder={prepared.folder_path} files={len(ordered_files)}"
+        f"[JavUID·磁力解析] 多文件解析完成 provider={provider} user_id={ev.user_id} "
+        f"folder={prepared.folder_path} files={len(ordered_files)}"
     )
     await _send_directory_pages(
         bot,
@@ -432,34 +535,35 @@ async def jav_pikpak_parse_cmd(bot: Bot, ev: Event) -> None:
     )
 
 
-@sv_pikpak_parse.on_command(
-    ("pp获取", "PP获取", "pikpak获取", "PikPak获取"),
+@sv_magnet_parse.on_command(
+    ("磁力获取", "cl获取", "CL获取"),
     block=True,
 )
-async def jav_pikpak_fetch_cmd(bot: Bot, ev: Event) -> None:
+async def jav_magnet_fetch_cmd(bot: Bot, ev: Event) -> None:
     at_sender = ev.group_id is not None
-    proxy, timeout, _, _, _, max_files, _, _, _ = _read_parse_config()
 
     session = _DIR_SESSION_CACHE.get(_session_key(ev.user_id, ev.bot_id))
     if session is None or not session.files:
         await bot.send(
-            "[JavUID] 当前没有缓存的 PikPak 解析目录（可能已过期），请先发送 javpp解析 <磁链>。",
+            "[JavUID] 当前没有缓存的磁力解析目录（可能已过期），请先发送 javcl解析 <磁链>。",
             at_sender=at_sender,
         )
         return
 
+    proxy, timeout, _, _, _, max_files, _, _, _ = _read_provider_parse_config(session.provider)
     selection = parse_index_selection(ev.text, len(session.files), max_files)
     if isinstance(selection, str):
         await bot.send(f"[JavUID] {selection}", at_sender=at_sender)
         return
 
-    account_or_err = await ensure_pikpak_session(session.owner_user_id, session.owner_bot_id)
+    account_or_err = await ensure_drive_session(session.owner_user_id, session.owner_bot_id, session.provider)
     if isinstance(account_or_err, str):
         await bot.send(f"[JavUID] {account_or_err}", at_sender=at_sender)
         return
 
     target_items = [session.files[num - 1] for num in selection]
-    resolved_files, warnings = await fetch_pikpak_direct_links(
+    resolved_files, warnings = await _fetch_direct_links(
+        session.provider,
         account_or_err,
         target_items,
         proxy=proxy,
@@ -467,11 +571,11 @@ async def jav_pikpak_fetch_cmd(bot: Bot, ev: Event) -> None:
     )
     if not resolved_files:
         detail_hint = "；".join(warnings[:2]) if warnings else "未获取到有效下载直链"
-        await bot.send(f"[JavUID] 提取 PikPak 直链失败：{detail_hint}", at_sender=at_sender)
+        await bot.send(f"[JavUID] 提取磁力直链失败：{detail_hint}", at_sender=at_sender)
         return
 
     file_id_to_num = {session.files[num - 1].file_id: num for num in selection}
-    numbered_resolved: list[tuple[int, PikPakResolvedFile]] = [
+    numbered_resolved: list[tuple[int, DriveResolvedFile]] = [
         (file_id_to_num[item.file_id] if item.file_id in file_id_to_num else idx + 1, item)
         for idx, item in enumerate(resolved_files)
     ]
@@ -483,27 +587,27 @@ async def jav_pikpak_fetch_cmd(bot: Bot, ev: Event) -> None:
     )
 
 
-@sv_pikpak_parse.on_command(
-    ("pp目录", "PP目录", "pikpak目录", "PikPak目录"),
+@sv_magnet_parse.on_command(
+    ("磁力目录", "cl目录", "CL目录"),
     block=True,
 )
-async def jav_pikpak_dir_cmd(bot: Bot, ev: Event) -> None:
+async def jav_magnet_dir_cmd(bot: Bot, ev: Event) -> None:
     at_sender = ev.group_id is not None
-    _, _, _, _, _, _, _, _, use_forward = _read_parse_config()
 
     session = _DIR_SESSION_CACHE.get(_session_key(ev.user_id, ev.bot_id))
     if session is None or not session.files:
         await bot.send(
-            "[JavUID] 当前没有缓存的 PikPak 解析目录，请先发送 javpp解析 <磁链>。",
+            "[JavUID] 当前没有缓存的磁力解析目录，请先发送 javcl解析 <磁链>。",
             at_sender=at_sender,
         )
         return
 
+    _, _, _, _, _, _, _, _, use_forward = _read_provider_parse_config(session.provider)
     raw_page = ev.text.strip()
     page = 1
     if raw_page:
         if not raw_page.isdigit() or int(raw_page) < 1:
-            await bot.send("[JavUID] 页码格式有误，请输入正整数，例如：javpp目录 2", at_sender=at_sender)
+            await bot.send("[JavUID] 页码格式有误，请输入正整数，例如：javcl目录 2", at_sender=at_sender)
             return
         page = int(raw_page)
 
@@ -517,26 +621,27 @@ async def jav_pikpak_dir_cmd(bot: Bot, ev: Event) -> None:
     )
 
 
-@sv_pikpak_parse.on_fullmatch(
-    ("pp清理", "PP清理", "pikpak清理", "PikPak清理"),
+@sv_magnet_parse.on_fullmatch(
+    ("磁力清理", "cl清理", "CL清理"),
     block=True,
 )
-async def jav_pikpak_clean_cmd(bot: Bot, ev: Event) -> None:
+async def jav_magnet_clean_cmd(bot: Bot, ev: Event) -> None:
     at_sender = ev.group_id is not None
-    proxy, timeout, _, _, _, _, _, _, _ = _read_parse_config()
 
     cache_key = _session_key(ev.user_id, ev.bot_id)
     session = _DIR_SESSION_CACHE.get(cache_key)
     if session is None:
-        await bot.send("[JavUID] 当前没有待清理的 PikPak 临时目录。", at_sender=at_sender)
+        await bot.send("[JavUID] 当前没有待清理的磁力解析临时目录。", at_sender=at_sender)
         return
 
-    account_or_err = await ensure_pikpak_session(session.owner_user_id, session.owner_bot_id)
+    proxy, timeout, _, _, _, _, _, _, _ = _read_provider_parse_config(session.provider)
+    account_or_err = await ensure_drive_session(session.owner_user_id, session.owner_bot_id, session.provider)
     if isinstance(account_or_err, str):
         await bot.send(f"[JavUID] {account_or_err}", at_sender=at_sender)
         return
 
-    del_err = await delete_pikpak_folder(
+    del_err = await _delete_temp_folder(
+        session.provider,
         account_or_err,
         session.job_folder_id,
         proxy=proxy,
@@ -547,5 +652,8 @@ async def jav_pikpak_clean_cmd(bot: Bot, ev: Event) -> None:
         return
 
     _DIR_SESSION_CACHE.delete(cache_key)
-    logger.info(f"[JavUID·PikPak] 已清理临时目录 user_id={ev.user_id} folder={session.folder_path}")
-    await bot.send(f"[JavUID] 已删除 PikPak 云端临时目录：{session.folder_path}", at_sender=at_sender)
+    logger.info(
+        f"[JavUID·磁力解析] 已清理临时目录 provider={session.provider} "
+        f"user_id={ev.user_id} folder={session.folder_path}"
+    )
+    await bot.send(f"[JavUID] 已删除云端临时目录：{session.folder_path}", at_sender=at_sender)
