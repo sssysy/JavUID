@@ -678,6 +678,7 @@
                     <button type="button" class="md-menu-item" data-ext="infuse"><span>Infuse</span><span class="md-menu-sub">iOS / Mac</span></button>
                     <button type="button" class="md-menu-item" data-ext="nplayer"><span>nPlayer</span><span class="md-menu-sub">移动</span></button>
                     <button type="button" class="md-menu-item" data-ext="mxplayer"><span>MX Player</span><span class="md-menu-sub">Android</span></button>
+                    <button type="button" class="md-menu-item" data-ext="mxplayer_pro"><span>MX Player Pro</span><span class="md-menu-sub">Android</span></button>
                     <button type="button" class="md-menu-item" data-ext="vlc"><span>VLC</span><span class="md-menu-sub">通用</span></button>
                   </div>
                 </div>
@@ -773,11 +774,11 @@
       function curItem() { return INITIAL_ITEMS[curIdx]; }
       function isVideo(entry) { return entry.kind === "video"; }
 
-      function showSnack(text) {
+      function showSnack(text, duration = 2200) {
         snackbar.textContent = text;
         snackbar.classList.add("show");
         clearTimeout(snackTimer);
-        snackTimer = setTimeout(() => snackbar.classList.remove("show"), 2200);
+        snackTimer = setTimeout(() => snackbar.classList.remove("show"), duration);
       }
 
       function closeMenus() {
@@ -1127,17 +1128,81 @@
         document.body.removeChild(ta);
       }
 
+      function buildAndroidIntent(url, title, pkg) {
+        const match = String(url || "").match(/^(https?):\/\/(.*)$/i);
+        const scheme = match ? match[1].toLowerCase() : "https";
+        const body = (match ? match[2] : String(url || "")).replace(/#/g, "%23");
+        const parts = [
+          `scheme=${scheme}`,
+          "action=android.intent.action.VIEW",
+          "type=video/*",
+        ];
+        if (pkg) parts.push(`package=${pkg}`);
+        if (title) parts.push(`S.title=${encodeURIComponent(title)}`);
+        return `intent://${body}#Intent;${parts.join(";")};end`;
+      }
+
       function buildExternalScheme(player, url, title) {
         const encoded = encodeURIComponent(url);
+        const ua = navigator.userAgent || "";
+        const isAndroid = /android/i.test(ua);
+        const isMac = /macintosh|mac os x/i.test(ua) && !/iphone|ipad|ipod/i.test(ua);
         switch (player) {
           case "potplayer": return `potplayer://${url}`;
           case "iina": return `iina://weblink?url=${encoded}`;
           case "infuse": return `infuse://x-callback-url/play?url=${encoded}`;
-          case "nplayer": return `nplayer-${url}`;
-          case "mxplayer": return `intent:${url}#Intent;package=com.mxtech.videoplayer.ad;S.title=${encodeURIComponent(title)};end`;
+          case "nplayer":
+            if (isAndroid) return buildAndroidIntent(url, title, "");
+            if (isMac) return `nplayer-mac://weblink?url=${encoded}&new_window=1`;
+            return `nplayer-${url}`;
+          case "mxplayer": return buildAndroidIntent(url, title, "com.mxtech.videoplayer.ad");
+          case "mxplayer_pro": return buildAndroidIntent(url, title, "com.mxtech.videoplayer.pro");
           case "vlc": return `vlc://${url}`;
           default: return url;
         }
+      }
+
+      function launchExternalPlayer(playerName, scheme) {
+        let handled = false;
+        let timerId = null;
+
+        function cleanup() {
+          window.removeEventListener("blur", markHandled);
+          window.removeEventListener("pagehide", markHandled);
+          document.removeEventListener("visibilitychange", onVisChange);
+          if (timerId !== null) {
+            clearTimeout(timerId);
+            timerId = null;
+          }
+        }
+
+        function markHandled() {
+          handled = true;
+          cleanup();
+        }
+
+        function onVisChange() {
+          if (document.hidden) markHandled();
+        }
+
+        window.addEventListener("blur", markHandled, { once: true });
+        window.addEventListener("pagehide", markHandled, { once: true });
+        document.addEventListener("visibilitychange", onVisChange);
+
+        timerId = setTimeout(() => {
+          const stillHere = !handled && !document.hidden;
+          cleanup();
+          if (!stillHere) return;
+          const ua = navigator.userAgent || "";
+          const inApp = /micromessenger|qq\/|mqqbrowser|dingtalk|weibo/i.test(ua);
+          if (inApp) {
+            showSnack("内置浏览器可能拦截了外部唤起，请改用系统浏览器打开或点「复制直链」", 3800);
+          } else {
+            showSnack(`未能唤起 ${playerName}（未安装或未关联协议），可点「复制直链」手动播放`, 3600);
+          }
+        }, 1500);
+
+        window.location.href = scheme;
       }
 
       document.getElementById("copyBtn").addEventListener("click", () => copyToClipboard(curItem().download_url));
@@ -1171,11 +1236,16 @@
       extMenu.querySelectorAll(".md-menu-item").forEach((btn) => {
         btn.addEventListener("click", () => {
           const player = btn.dataset.ext;
+          const playerName = btn.querySelector("span")?.textContent || player;
           const entry = curItem();
           const targetUrl = curStreamUrl || entry.download_url;
-          const scheme = buildExternalScheme(player, targetUrl, entry.name);
           closeMenus();
-          window.location.href = scheme;
+          if (!targetUrl) {
+            showSnack("当前没有可用的播放链接");
+            return;
+          }
+          const scheme = buildExternalScheme(player, targetUrl, entry.name);
+          launchExternalPlayer(playerName, scheme);
         });
       });
 
