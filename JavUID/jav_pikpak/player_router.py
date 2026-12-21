@@ -5,9 +5,10 @@ import time
 import secrets
 from typing import Literal, TypedDict
 from pathlib import Path
-from dataclasses import dataclass
+from dataclasses import replace, dataclass
 
 from jinja2 import Environment, FileSystemLoader
+from pydantic import BaseModel
 from starlette.responses import Response, HTMLResponse, JSONResponse
 
 from gsuid_core.logger import logger
@@ -51,6 +52,8 @@ _AUDIO_EXTS = frozenset({"mp3", "flac", "aac", "wav", "ogg", "m4a", "opus", "wma
 _ARCHIVE_EXTS = frozenset({"zip", "rar", "7z", "tar", "gz", "bz2", "xz", "iso"})
 
 _ISO_TIME_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}:\d{2})")
+_CTRL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f]")
+_MAX_FILENAME_LEN = 255
 
 _templates = Environment(
     loader=FileSystemLoader(str(TEMPLATE_PATH)),
@@ -80,12 +83,18 @@ class PlayerFilePayload(TypedDict):
     qualities: list[PlayerQualityItem]
 
 
+class _RenameFilePayload(BaseModel):
+    num: int
+    name: str
+
+
 @dataclass(frozen=True)
 class MagnetPlaySession:
     """单次 WebApp 播放会话快照（受有界 TTL 缓存管理）。"""
 
     items: tuple[PlayerFilePayload, ...]
     created_at: float
+    sources: tuple[tuple[int, DriveResolvedFile], ...] = ()
 
 
 PLAY_SESSION_CACHE: TimedLoginCache[MagnetPlaySession] = TimedLoginCache(
@@ -193,13 +202,54 @@ def build_player_file_payload(num: int, item: DriveResolvedFile) -> PlayerFilePa
     }
 
 
+def _validate_rename_target(raw: str) -> tuple[str | None, str | None]:
+    cleaned = _CTRL_CHAR_RE.sub("", raw).strip()
+    if not cleaned:
+        return None, "文件名不能为空"
+    if len(cleaned) > _MAX_FILENAME_LEN:
+        return None, f"文件名过长（最多 {_MAX_FILENAME_LEN} 个字符）"
+    if "/" in cleaned or "\\" in cleaned:
+        return None, "文件名不能包含 / 或 \\"
+    if cleaned in (".", ".."):
+        return None, "文件名无效"
+    return cleaned, None
+
+
+def _rename_payload_fallback(old: PlayerFilePayload, new_name: str) -> PlayerFilePayload:
+    ext = Path(new_name).suffix.lstrip(".").lower()[:8]
+    kind = _classify_file_kind(ext, "")
+    qualities: list[PlayerQualityItem] = list(old["qualities"])
+    if kind == "video" and not qualities and old["download_url"]:
+        qualities = [
+            {
+                "label": "原画",
+                "url": old["download_url"],
+                "is_hls": ".m3u8" in old["download_url"].lower(),
+                "is_origin": True,
+            }
+        ]
+    elif kind != "video":
+        qualities = []
+    return {
+        "num": old["num"],
+        "name": new_name,
+        "ext": ext.upper() if ext else "FILE",
+        "kind": kind,
+        "size_text": old["size_text"],
+        "expire_text": old["expire_text"],
+        "download_url": old["download_url"],
+        "qualities": qualities,
+    }
+
+
 def create_play_session(files: list[tuple[int, DriveResolvedFile]]) -> tuple[str, str, bool]:
     """创建有界 TTL 的在线播放会话并返回 (token, 播放页 URL, 是否已配置反代域名)。"""
-    items = tuple(build_player_file_payload(num, item) for num, item in files)
+    sources = tuple(files)
+    items = tuple(build_player_file_payload(num, item) for num, item in sources)
     token = secrets.token_urlsafe(18)
     PLAY_SESSION_CACHE.set(
         token,
-        MagnetPlaySession(items=items, created_at=time.time()),
+        MagnetPlaySession(items=items, created_at=time.time(), sources=sources),
         ttl=_PLAY_CACHE_TTL_SEC,
     )
     base_url, is_configured = get_webapp_base_url()
@@ -219,6 +269,7 @@ async def jav_play_page(play_token: str) -> Response:
         return HTMLResponse(
             template.render(
                 expired=True,
+                play_token="",
                 initial_items=[],
                 footer_text=CARD_FOOTER_TEXT,
             ),
@@ -227,6 +278,7 @@ async def jav_play_page(play_token: str) -> Response:
     return HTMLResponse(
         template.render(
             expired=False,
+            play_token=play_token,
             initial_items=list(session.items),
             footer_text=CARD_FOOTER_TEXT,
         ),
@@ -248,5 +300,68 @@ async def jav_play_data(play_token: str) -> Response:
         )
     return JSONResponse(
         {"status": 0, "ok": True, "items": list(session.items)},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.post("/api/javuid/play/{play_token}/rename")
+async def jav_play_rename(play_token: str, payload: _RenameFilePayload) -> Response:
+    if not is_webapp_player_enabled():
+        return Response(status_code=404)
+
+    session = PLAY_SESSION_CACHE.get(play_token)
+    if session is None or not session.items:
+        return JSONResponse(
+            {"status": 1, "ok": False, "msg": "播放链接已失效"},
+            status_code=404,
+            headers={"Cache-Control": "no-store"},
+        )
+
+    new_name, err = _validate_rename_target(payload.name)
+    if err is not None or new_name is None:
+        return JSONResponse(
+            {"status": 1, "ok": False, "msg": err or "文件名无效"},
+            status_code=400,
+            headers={"Cache-Control": "no-store"},
+        )
+
+    target_idx = next((i for i, item in enumerate(session.items) if item["num"] == payload.num), -1)
+    if target_idx < 0:
+        return JSONResponse(
+            {"status": 1, "ok": False, "msg": "未找到对应的文件条目"},
+            status_code=404,
+            headers={"Cache-Control": "no-store"},
+        )
+
+    old_item = session.items[target_idx]
+    source_idx = next((i for i, (num, _) in enumerate(session.sources) if num == payload.num), -1)
+    if source_idx >= 0:
+        num, src = session.sources[source_idx]
+        updated_src = replace(src, name=new_name)
+        updated_item = build_player_file_payload(num, updated_src)
+        new_sources = list(session.sources)
+        new_sources[source_idx] = (num, updated_src)
+        sources_tuple = tuple(new_sources)
+    else:
+        updated_item = _rename_payload_fallback(old_item, new_name)
+        sources_tuple = session.sources
+
+    new_items = list(session.items)
+    new_items[target_idx] = updated_item
+    remaining_ttl = max(1.0, _PLAY_CACHE_TTL_SEC - (time.time() - session.created_at))
+    PLAY_SESSION_CACHE.set(
+        play_token,
+        MagnetPlaySession(
+            items=tuple(new_items),
+            created_at=session.created_at,
+            sources=sources_tuple,
+        ),
+        ttl=remaining_ttl,
+    )
+    logger.info(
+        f"[JavUID·播放页] 已重命名会话条目 num={payload.num} kind={old_item['kind']}->{updated_item['kind']}"
+    )
+    return JSONResponse(
+        {"status": 0, "ok": True, "item": updated_item},
         headers={"Cache-Control": "no-store"},
     )

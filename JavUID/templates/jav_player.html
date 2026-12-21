@@ -261,6 +261,7 @@
     .file-ext-tag {
       position: absolute;
       bottom: -6px;
+      max-width: 140px;
       padding: 2px 8px;
       border-radius: 9999px;
       background: var(--md-primary);
@@ -269,9 +270,12 @@
       font-weight: 700;
       letter-spacing: 0.4px;
       text-transform: uppercase;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
     .file-stage-name {
-      max-width: 540px;
+      max-width: 560px;
       font-size: 19px;
       font-weight: 500;
       color: var(--md-on-surface);
@@ -290,6 +294,95 @@
       justify-content: center;
       gap: 10px;
       margin-top: 6px;
+    }
+
+    /* 可点击重命名标题与行内编辑器 */
+    .editable-title {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      max-width: 100%;
+      padding: 4px 10px;
+      margin: -4px -10px;
+      border-radius: 12px;
+      cursor: pointer;
+      transition: background 0.16s ease, color 0.16s ease;
+    }
+    .editable-title:hover {
+      background: rgba(226, 226, 233, 0.08);
+    }
+    .editable-title:focus-visible {
+      outline: 2px solid var(--md-primary);
+      outline-offset: 2px;
+    }
+    .file-stage-name.editable-title {
+      margin: 4px 0 0;
+      justify-content: center;
+    }
+    .title-text {
+      min-width: 0;
+      word-break: break-all;
+    }
+    .title-edit-icon {
+      flex-shrink: 0;
+      color: var(--md-outline);
+      opacity: 0.72;
+      transition: color 0.16s ease, opacity 0.16s ease;
+    }
+    .editable-title:hover .title-edit-icon,
+    .editable-title:focus-visible .title-edit-icon {
+      color: var(--md-primary);
+      opacity: 1;
+    }
+    .title-edit-form {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      width: 100%;
+    }
+    .title-edit-form.centered {
+      max-width: 560px;
+      justify-content: center;
+      margin-top: 4px;
+    }
+    .title-edit-input {
+      flex: 1 1 220px;
+      min-width: 0;
+      height: 40px;
+      padding: 0 14px;
+      border-radius: 12px;
+      border: 1px solid var(--md-outline-variant);
+      background: var(--md-surface-low);
+      color: var(--md-on-surface);
+      font-family: inherit;
+      font-size: 15px;
+      outline: none;
+      transition: border-color 0.16s ease, background 0.16s ease;
+    }
+    .title-edit-input:focus {
+      border-color: var(--md-primary);
+      background: var(--md-surface-container);
+    }
+    .title-edit-input:disabled {
+      opacity: 0.65;
+    }
+    .title-edit-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .md-btn.compact {
+      height: 36px;
+      padding: 0 16px;
+      font-size: 13.5px;
+    }
+    .md-btn:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+      filter: none;
+      transform: none;
     }
 
     /* 视频下方标题与 MD3 无边框药丸动作条 */
@@ -641,7 +734,20 @@
             <!-- 视图 A 附属：视频标题 + 动作行 -->
             <div id="videoMetaBlock" class="meta-block">
               <div>
-                <h1 id="videoTitle" class="video-title"></h1>
+                <h1 id="videoTitle" class="video-title editable-title" role="button" tabindex="0" title="点击修改文件名">
+                  <span id="videoTitleText" class="title-text"></span>
+                  <svg class="title-edit-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M12 20h9"/>
+                    <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/>
+                  </svg>
+                </h1>
+                <form id="videoTitleForm" class="title-edit-form hidden">
+                  <input id="videoTitleInput" class="title-edit-input" type="text" maxlength="255" autocomplete="off" spellcheck="false" aria-label="修改文件名">
+                  <div class="title-edit-actions">
+                    <button id="videoTitleSaveBtn" class="md-btn filled compact" type="submit">保存</button>
+                    <button id="videoTitleCancelBtn" class="md-btn surface compact" type="button">取消</button>
+                  </div>
+                </form>
                 <div id="videoSub" class="video-sub"></div>
               </div>
 
@@ -697,7 +803,20 @@
                 <span id="fileLogoIcon"></span>
                 <span id="fileExtTag" class="file-ext-tag">FILE</span>
               </div>
-              <div id="fileStageName" class="file-stage-name"></div>
+              <div id="fileStageName" class="file-stage-name editable-title" role="button" tabindex="0" title="点击修改文件名">
+                <span id="fileStageNameText" class="title-text"></span>
+                <svg class="title-edit-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 20h9"/>
+                  <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/>
+                </svg>
+              </div>
+              <form id="fileTitleForm" class="title-edit-form centered hidden">
+                <input id="fileTitleInput" class="title-edit-input" type="text" maxlength="255" autocomplete="off" spellcheck="false" aria-label="修改文件名">
+                <div class="title-edit-actions">
+                  <button id="fileTitleSaveBtn" class="md-btn filled compact" type="submit">保存</button>
+                  <button id="fileTitleCancelBtn" class="md-btn surface compact" type="button">取消</button>
+                </div>
+              </form>
               <div id="fileStageMeta" class="file-stage-meta"></div>
               <div class="file-stage-actions">
                 <a id="fileDownloadBtn" class="md-btn filled" href="#" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">
@@ -743,10 +862,14 @@
   <script src="https://cdn.jsdelivr.net/npm/artplayer@5.3.0/dist/artplayer.js" defer></script>
   <script>
     const INITIAL_ITEMS = {{ initial_items | tojson }};
+    const PLAY_TOKEN = {{ play_token | tojson }};
     const HLS_CDN_URL = "https://cdn.jsdelivr.net/npm/hls.js@1.5.20/dist/hls.light.min.js";
 
     window.addEventListener("DOMContentLoaded", () => {
       if (!Array.isArray(INITIAL_ITEMS) || INITIAL_ITEMS.length === 0) return;
+
+      const BASE_PREFIX = window.location.pathname.replace(/\/javuid\/p\/[^/]+\/?$/, "");
+      const RENAME_API_URL = `${BASE_PREFIX}/api/javuid/play/${encodeURIComponent(PLAY_TOKEN)}/rename`;
 
       let curIdx = 0;
       let curStreamUrl = "";
@@ -755,12 +878,25 @@
       let hlsInstance = null;
       let hlsLoadPromise = null;
       let snackTimer = null;
+      let isRenaming = false;
 
       const videoStage = document.getElementById("videoStage");
       const artMount = document.getElementById("artMount");
       const fallbackVideo = document.getElementById("fallbackVideo");
       const videoMetaBlock = document.getElementById("videoMetaBlock");
+      const videoTitle = document.getElementById("videoTitle");
+      const videoTitleText = document.getElementById("videoTitleText");
+      const videoTitleForm = document.getElementById("videoTitleForm");
+      const videoTitleInput = document.getElementById("videoTitleInput");
+      const videoTitleSaveBtn = document.getElementById("videoTitleSaveBtn");
+      const videoTitleCancelBtn = document.getElementById("videoTitleCancelBtn");
       const fileStage = document.getElementById("fileStage");
+      const fileStageName = document.getElementById("fileStageName");
+      const fileStageNameText = document.getElementById("fileStageNameText");
+      const fileTitleForm = document.getElementById("fileTitleForm");
+      const fileTitleInput = document.getElementById("fileTitleInput");
+      const fileTitleSaveBtn = document.getElementById("fileTitleSaveBtn");
+      const fileTitleCancelBtn = document.getElementById("fileTitleCancelBtn");
       const pickerTrigger = document.getElementById("pickerTrigger");
       const pickerMenu = document.getElementById("pickerMenu");
       const sideList = document.getElementById("playlistList");
@@ -1003,7 +1139,148 @@
         });
       }
 
+      function cancelTitleEdit() {
+        videoTitleForm.classList.add("hidden");
+        videoTitle.classList.remove("hidden");
+        fileTitleForm.classList.add("hidden");
+        fileStageName.classList.remove("hidden");
+      }
+
+      function getEditorElements(isVid) {
+        if (isVid) {
+          return {
+            titleEl: videoTitle,
+            formEl: videoTitleForm,
+            inputEl: videoTitleInput,
+            saveBtn: videoTitleSaveBtn,
+            cancelBtn: videoTitleCancelBtn,
+          };
+        }
+        return {
+          titleEl: fileStageName,
+          formEl: fileTitleForm,
+          inputEl: fileTitleInput,
+          saveBtn: fileTitleSaveBtn,
+          cancelBtn: fileTitleCancelBtn,
+        };
+      }
+
+      function setEditorBusy(els, busy) {
+        isRenaming = busy;
+        els.inputEl.disabled = busy;
+        els.saveBtn.disabled = busy;
+        els.cancelBtn.disabled = busy;
+        els.saveBtn.textContent = busy ? "保存中..." : "保存";
+      }
+
+      function openTitleEdit() {
+        if (isRenaming) return;
+        closeMenus();
+        cancelTitleEdit();
+        const entry = curItem();
+        const els = getEditorElements(isVideo(entry));
+        els.inputEl.value = entry.name;
+        els.titleEl.classList.add("hidden");
+        els.formEl.classList.remove("hidden");
+        els.inputEl.focus();
+        els.inputEl.setSelectionRange(els.inputEl.value.length, els.inputEl.value.length);
+      }
+
+      function validateFilename(raw) {
+        const cleaned = String(raw || "").replace(/[\x00-\x1f\x7f]/g, "").trim();
+        if (!cleaned) return { ok: false, msg: "文件名不能为空" };
+        if (cleaned.length > 255) return { ok: false, msg: "文件名过长（最多 255 个字符）" };
+        if (cleaned.includes("/") || cleaned.includes("\\")) return { ok: false, msg: "文件名不能包含 / 或 \\" };
+        if (cleaned === "." || cleaned === "..") return { ok: false, msg: "文件名无效" };
+        return { ok: true, name: cleaned };
+      }
+
+      async function submitTitleEdit(isVid) {
+        if (isRenaming) return;
+        const entry = curItem();
+        const els = getEditorElements(isVid);
+        const check = validateFilename(els.inputEl.value);
+        if (!check.ok) {
+          showSnack(check.msg);
+          els.inputEl.focus();
+          return;
+        }
+        if (check.name === entry.name) {
+          cancelTitleEdit();
+          return;
+        }
+        if (!PLAY_TOKEN) {
+          showSnack("当前会话无效，请重新获取链接");
+          return;
+        }
+
+        let shouldRefocus = false;
+        setEditorBusy(els, true);
+        try {
+          const resp = await fetch(RENAME_API_URL, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ num: entry.num, name: check.name }),
+          });
+          let data = null;
+          try {
+            data = await resp.json();
+          } catch {}
+          if (!resp.ok || !data || !data.ok || !data.item) {
+            showSnack((data && data.msg) || `改名失败（HTTP ${resp.status}）`, 3200);
+            shouldRefocus = true;
+            return;
+          }
+
+          const prevWasVideo = isVideo(entry);
+          const updated = data.item;
+          const nowIsVideo = isVideo(updated);
+          INITIAL_ITEMS[curIdx] = updated;
+
+          cancelTitleEdit();
+          renderFileLists();
+          document.getElementById("pickerBadge").textContent = String(updated.num);
+          document.getElementById("pickerName").textContent = updated.name;
+          document.getElementById("pickerCount").textContent = `共 ${INITIAL_ITEMS.length} 个文件 · ${updated.size_text}`;
+
+          if (prevWasVideo !== nowIsVideo) {
+            renderView(updated);
+            if (nowIsVideo) {
+              fadeInEl(videoStage);
+              fadeInEl(videoMetaBlock);
+              showSnack("已重命名并识别为视频", 2600);
+            } else {
+              fadeInEl(fileStage);
+              showSnack("已重命名");
+            }
+          } else if (nowIsVideo) {
+            videoTitleText.textContent = updated.name;
+            const dlBtn = document.getElementById("downloadBtn");
+            dlBtn.href = updated.download_url;
+            dlBtn.setAttribute("download", updated.name);
+            document.getElementById("videoSub").textContent = formatMetaLine(updated, curStreamLabel);
+            showSnack("已重命名");
+          } else {
+            document.getElementById("fileLogoIcon").innerHTML = fileIconSvg(updated.kind, 32);
+            document.getElementById("fileExtTag").textContent = updated.ext || "FILE";
+            fileStageNameText.textContent = updated.name;
+            document.getElementById("fileStageMeta").textContent = formatMetaLine(updated, "");
+            const fDlBtn = document.getElementById("fileDownloadBtn");
+            fDlBtn.href = updated.download_url;
+            fDlBtn.setAttribute("download", updated.name);
+            showSnack("已重命名");
+          }
+        } catch {
+          showSnack("网络错误，改名失败", 3000);
+          shouldRefocus = true;
+        } finally {
+          setEditorBusy(els, false);
+          if (shouldRefocus) els.inputEl.focus();
+        }
+      }
+
       function renderView(entry) {
+        cancelTitleEdit();
         const vid = isVideo(entry);
         videoStage.classList.toggle("hidden", !vid);
         videoMetaBlock.classList.toggle("hidden", !vid);
@@ -1014,7 +1291,7 @@
         document.getElementById("pickerCount").textContent = `共 ${INITIAL_ITEMS.length} 个文件 · ${entry.size_text}`;
 
         if (vid) {
-          document.getElementById("videoTitle").textContent = entry.name;
+          videoTitleText.textContent = entry.name;
           const dlBtn = document.getElementById("downloadBtn");
           dlBtn.href = entry.download_url;
           dlBtn.setAttribute("download", entry.name);
@@ -1025,7 +1302,7 @@
           curStreamLabel = "";
           document.getElementById("fileLogoIcon").innerHTML = fileIconSvg(entry.kind, 32);
           document.getElementById("fileExtTag").textContent = entry.ext || "FILE";
-          document.getElementById("fileStageName").textContent = entry.name;
+          fileStageNameText.textContent = entry.name;
           document.getElementById("fileStageMeta").textContent = formatMetaLine(entry, "");
           const fDlBtn = document.getElementById("fileDownloadBtn");
           fDlBtn.href = entry.download_url;
@@ -1204,6 +1481,42 @@
 
         window.location.href = scheme;
       }
+
+      function bindTitleEditor(isVid) {
+        const els = getEditorElements(isVid);
+        els.titleEl.addEventListener("click", (e) => {
+          e.stopPropagation();
+          openTitleEdit();
+        });
+        els.titleEl.addEventListener("keydown", (e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            e.stopPropagation();
+            openTitleEdit();
+          }
+        });
+        els.formEl.addEventListener("submit", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          submitTitleEdit(isVid);
+        });
+        els.cancelBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          cancelTitleEdit();
+        });
+        ["keydown", "keyup", "keypress"].forEach((evtName) => {
+          els.inputEl.addEventListener(evtName, (e) => {
+            e.stopPropagation();
+            if (evtName === "keydown" && e.key === "Escape") {
+              e.preventDefault();
+              cancelTitleEdit();
+            }
+          });
+        });
+      }
+
+      bindTitleEditor(true);
+      bindTitleEditor(false);
 
       document.getElementById("copyBtn").addEventListener("click", () => copyToClipboard(curItem().download_url));
       document.getElementById("fileCopyBtn").addEventListener("click", () => copyToClipboard(curItem().download_url));
