@@ -18,14 +18,14 @@ CONFIG_DEFAULT: Dict[str, GSC] = {
     "proxy": GsStrConfig(
         title="代理地址",
         desc="访问勾选服务及拉取图片使用的代理（如 http://127.0.0.1:7890 或 socks5://...；"
-        "whos.tv 搜图需配合干净家宽/住宅代理），留空表示全部直连",
+        "whos.tv 搜图需配合干净家宽/住宅代理，avscan.cc 默认直连），留空表示全部直连",
         data="",
     ),
     "proxy_targets": GsListStrConfig(
         title="启用代理的服务",
         desc="勾选需要通过上方代理地址访问的服务，未勾选的服务将直连（国内网盘建议保持直连）",
         data=["whos.tv", "JavDB", "PikPak"],
-        options=["whos.tv", "JavDB", "PikPak", "光鸭云盘"],
+        options=["avscan.cc", "whos.tv", "JavDB", "PikPak", "光鸭云盘"],
     ),
     "timeout": GsIntConfig(
         title="请求超时（秒）",
@@ -35,7 +35,8 @@ CONFIG_DEFAULT: Dict[str, GSC] = {
     ),
     "whos_fingerprint": GsStrConfig(
         title="whos.tv TLS 指纹",
-        desc="访问 whos.tv 时 curl_cffi 模拟的浏览器 TLS 指纹（需自备干净家宽/住宅代理，若仍被拦截可尝试切换指纹）",
+        desc="仅在搜图引擎选择 whos.tv 时生效：curl_cffi 模拟的浏览器 TLS 指纹"
+        "（需自备干净家宽/住宅代理，若仍被拦截可尝试切换指纹）",
         data="chrome136",
         options=[
             "chrome136",
@@ -52,6 +53,12 @@ CONFIG_DEFAULT: Dict[str, GSC] = {
         title="搜图与搜车",
         desc="以图搜番与 JavDB 番号检索配置",
         data="搜图与搜车",
+    ),
+    "image_search_provider": GsStrConfig(
+        title="搜图引擎",
+        desc="选择以图搜番使用的接口（avscan.cc 默认直连免住宅代理；whos.tv 需配合干净家宽/住宅代理）",
+        data="avscan.cc",
+        options=["avscan.cc", "whos.tv"],
     ),
     "max_results": GsIntConfig(
         title="最大结果条数",

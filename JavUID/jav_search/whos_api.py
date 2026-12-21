@@ -60,6 +60,7 @@ class WhosMatchItem:
     cover_url: str = ""
     frame_url: str = ""
     title: str = ""
+    timestamp: str = ""
 
 
 @dataclass(frozen=True)

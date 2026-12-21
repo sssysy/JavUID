@@ -10,14 +10,29 @@ from ..utils.resource.RESOURCE_PATH import CONFIG_PATH
 JAV_CONFIG = StringConfig("JavUID", CONFIG_PATH, CONFIG_DEFAULT)
 
 DriveProvider = Literal["pikpak", "guangyapan"]
+ImageSearchProvider = Literal["avscan", "whos"]
 
 PROVIDER_PIKPAK: DriveProvider = "pikpak"
 PROVIDER_GUANGYAPAN: DriveProvider = "guangyapan"
 
+SEARCH_PROVIDER_AVSCAN: ImageSearchProvider = "avscan"
+SEARCH_PROVIDER_WHOS: ImageSearchProvider = "whos"
+
+PROXY_TARGET_AVSCAN = "avscan.cc"
 PROXY_TARGET_WHOS = "whos.tv"
 PROXY_TARGET_JAVDB = "JavDB"
 PROXY_TARGET_PIKPAK = "PikPak"
 PROXY_TARGET_GUANGYAPAN = "光鸭云盘"
+
+_IMAGE_SEARCH_PROXY_TARGET: dict[ImageSearchProvider, str] = {
+    SEARCH_PROVIDER_AVSCAN: PROXY_TARGET_AVSCAN,
+    SEARCH_PROVIDER_WHOS: PROXY_TARGET_WHOS,
+}
+
+_IMAGE_SEARCH_DISPLAY_NAME: dict[ImageSearchProvider, str] = {
+    SEARCH_PROVIDER_AVSCAN: "avscan.cc",
+    SEARCH_PROVIDER_WHOS: "whos.tv",
+}
 
 _PROVIDER_PROXY_TARGET: dict[DriveProvider, str] = {
     PROVIDER_PIKPAK: PROXY_TARGET_PIKPAK,
@@ -76,3 +91,26 @@ def get_proxy_for(service: str) -> str:
 
 def get_proxy_for_provider(provider: DriveProvider) -> str:
     return get_proxy_for(_PROVIDER_PROXY_TARGET[provider])
+
+
+def normalize_image_search_provider(raw: object) -> ImageSearchProvider:
+    """将配置或别名规范化为内部搜图引擎标识。"""
+    if isinstance(raw, str):
+        cleaned = raw.strip().lower()
+        if cleaned in ("whos", "whos.tv", "whostv"):
+            return SEARCH_PROVIDER_WHOS
+    return SEARCH_PROVIDER_AVSCAN
+
+
+def get_selected_image_search_provider() -> ImageSearchProvider:
+    """读取当前配置选中的以图搜番引擎。"""
+    raw: object = JAV_CONFIG.get_config("image_search_provider").data
+    return normalize_image_search_provider(raw)
+
+
+def get_image_search_proxy_target(provider: ImageSearchProvider) -> str:
+    return _IMAGE_SEARCH_PROXY_TARGET[provider]
+
+
+def get_image_search_display_name(provider: ImageSearchProvider) -> str:
+    return _IMAGE_SEARCH_DISPLAY_NAME[provider]

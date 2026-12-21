@@ -25,12 +25,16 @@ from .javdb_api import (
     JavDBSearchCandidate,
     query_javdb,
 )
+from .avscan_api import search_image_on_avscan
 from ..jav_login.javdb_auth import normalize_base_url
 from ..jav_config.jav_config import (
     JAV_CONFIG,
     PROXY_TARGET_WHOS,
     PROXY_TARGET_JAVDB,
+    SEARCH_PROVIDER_WHOS,
     get_proxy_for,
+    get_image_search_proxy_target,
+    get_selected_image_search_provider,
 )
 from ..utils.database.models import JavDBUser
 
@@ -96,13 +100,21 @@ async def _fetch_preview_image(
     return None
 
 
+def _format_match_meta(item: WhosMatchItem) -> str:
+    parts = [f"相似度：{item.similarity}"]
+    if item.timestamp:
+        parts.append(f"时间点：{item.timestamp}")
+    return " | ".join(parts)
+
+
 def format_group_reply(result: WhosSearchResult, max_results: int) -> str:
-    """构造群聊纯文本回复（仅番号、相似度、链接及私聊看图提示）。"""
+    """构造群聊纯文本回复（番号、相似度、可选时间点/链接及私聊看图提示）。"""
     shown = result.items[:max_results]
     lines: list[str] = [f"🔍 搜图结果（共 {result.total_count} 条，展示前 {len(shown)} 条）："]
     for idx, item in enumerate(shown, start=1):
-        lines.append(f"{idx}. {item.code} | 相似度：{item.similarity}")
-        lines.append(f"   链接：{item.detail_url}")
+        lines.append(f"{idx}. {item.code} | {_format_match_meta(item)}")
+        if item.detail_url:
+            lines.append(f"   链接：{item.detail_url}")
     if result.result_url:
         lines.append(f"\n结果页：{result.result_url}")
     lines.append(_GROUP_IMAGE_HINT)
@@ -117,7 +129,7 @@ async def build_direct_reply(
     timeout: float,
     impersonate: str = "",
 ) -> list[Message]:
-    """构造私聊图文回复（在番号、相似度、链接基础上附带图片）。"""
+    """构造私聊图文回复（在番号、相似度、可选时间点/链接基础上附带图片）。"""
     shown = result.items[:max_results]
     previews = await asyncio.gather(
         *[_fetch_preview_image(item, proxy=proxy, timeout=timeout, impersonate=impersonate) for item in shown]
@@ -126,9 +138,10 @@ async def build_direct_reply(
         MessageSegment.text(f"🔍 搜图结果（共 {result.total_count} 条，展示前 {len(shown)} 条）：")
     ]
     for idx, (item, img_bytes) in enumerate(zip(shown, previews), start=1):
-        messages.append(
-            MessageSegment.text(f"\n{idx}. {item.code} | 相似度：{item.similarity}\n链接：{item.detail_url}")
-        )
+        text = f"\n{idx}. {item.code} | {_format_match_meta(item)}"
+        if item.detail_url:
+            text += f"\n链接：{item.detail_url}"
+        messages.append(MessageSegment.text(text))
         if img_bytes is not None:
             messages.append(MessageSegment.image(img_bytes))
     if result.result_url:
@@ -291,19 +304,27 @@ async def jav_image_search(bot: Bot, ev: Event) -> None:
             await bot.send("未检测到图片，请附带图片后重试")
             return
 
-    proxy, max_results, timeout = _read_config()
-    impersonate = _read_whos_fingerprint()
+    provider = get_selected_image_search_provider()
+    proxy_target = get_image_search_proxy_target(provider)
+    proxy, max_results, timeout = _read_config(proxy_target)
+    impersonate = _read_whos_fingerprint() if provider == SEARCH_PROVIDER_WHOS else ""
     image_bytes = await _load_source_image_bytes(image_source, proxy=proxy, timeout=timeout)
     if isinstance(image_bytes, str):
         await bot.send(image_bytes)
         return
 
-    result = await search_image_on_whos(image_bytes, proxy=proxy, timeout=timeout, impersonate=impersonate)
+    if provider == SEARCH_PROVIDER_WHOS:
+        result = await search_image_on_whos(image_bytes, proxy=proxy, timeout=timeout, impersonate=impersonate)
+    else:
+        result = await search_image_on_avscan(image_bytes, proxy=proxy, timeout=timeout)
     if isinstance(result, str):
         await bot.send(f"搜图失败：{result}")
         return
     if not result.items:
-        await bot.send(f"未找到匹配的影片。\n结果页：{result.result_url}")
+        empty_msg = "未找到匹配的影片。"
+        if result.result_url:
+            empty_msg += f"\n结果页：{result.result_url}"
+        await bot.send(empty_msg)
         return
 
     if ev.user_type == "direct":
