@@ -2,10 +2,8 @@ from __future__ import annotations
 
 import time
 import asyncio
-import secrets
 import posixpath
 from pathlib import Path
-from datetime import datetime
 from dataclasses import dataclass
 from urllib.parse import quote, urlencode
 
@@ -18,6 +16,7 @@ from .drive_models import (
     DriveResolvedFile,
     DriveCollectedFile,
     normalize_parse_source,
+    compute_parse_source_key,
 )
 from ..jav_config.jav_config import PROVIDER_OPENLIST
 
@@ -252,6 +251,23 @@ def _is_already_exists_message(msg: str) -> bool:
         or "already" in lower
         or "duplicated" in lower
     )
+
+
+def _is_task_already_exists_message(msg: str) -> bool:
+    lower = msg.lower()
+    return (
+        "10008" in msg
+        or "任务已存在" in msg
+        or "请勿输入重复" in msg
+        or "already exist" in lower
+        or "task exist" in lower
+        or "duplicated" in lower
+    )
+
+
+def is_openlist_reusable_folder(folder_path: str) -> bool:
+    """判断 OpenList 目录是否为按链接哈希命名的复用目录。"""
+    return posixpath.basename(normalize_openlist_path(folder_path)).startswith("hash-")
 
 
 class OpenListDriveClient:
@@ -664,31 +680,89 @@ async def submit_and_collect_openlist_link(
         logger.warning(f"[JavUID·OpenList] 准备解析目录失败 root={target_root}: {root_err}")
         return "准备解析目录失败，请稍后重试或联系管理员。"
 
-    job_folder_name = f"job-{datetime.now().strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(2)}"
+    source_key = compute_parse_source_key(source_url)
+    if source_key is None:
+        return "链接格式不支持，请提供 magnet:? 磁链、40位 InfoHash、ed2k://、thunder:// 或 http(s):// 下载链接。"
+    job_folder_name = f"hash-{source_key}"
     job_folder_path = _join_openlist_path(target_root, job_folder_name)
+
+    # 先检查是否已存在可复用的解析目录，避免重复提交触发网盘 10008「任务已存在」
+    existing_files = await client.collect_files_recursive(job_folder_path)
+    if isinstance(existing_files, list) and existing_files:
+        logger.info(
+            f"[JavUID·OpenList] 命中复用目录 folder={job_folder_path} "
+            f"files={len(existing_files)} user_id={owner_user_id}"
+        )
+        return DrivePreparedJob(
+            provider=PROVIDER_OPENLIST,
+            owner_user_id=owner_user_id,
+            owner_bot_id=owner_bot_id,
+            account=f"OpenList({tool})",
+            folder_path=job_folder_path,
+            job_folder_id=job_folder_path,
+            files=existing_files,
+        )
+
     job_err = await client.make_dir(job_folder_path)
     if job_err is not None:
-        logger.warning(f"[JavUID·OpenList] 创建临时任务目录失败 folder={job_folder_path}: {job_err}")
-        return "创建临时任务目录失败，请稍后重试。"
+        logger.warning(f"[JavUID·OpenList] 创建任务目录失败 folder={job_folder_path}: {job_err}")
+        return "创建任务目录失败，请稍后重试。"
 
     logger.info(
         f"[JavUID·OpenList] 提交离线解析任务 tool={tool} folder={job_folder_path} user_id={owner_user_id}"
     )
 
     task_ids_or_err = await client.add_offline_download(source_url, job_folder_path, tool)
+    duplicate_task = False
     if isinstance(task_ids_or_err, str):
-        await client.remove_path(job_folder_path)
-        logger.warning(f"[JavUID·OpenList] 提交离线任务失败 tool={tool}: {task_ids_or_err}")
-        return "提交离线任务失败，请稍后重试。"
+        if _is_task_already_exists_message(task_ids_or_err):
+            duplicate_task = True
+            logger.info(
+                f"[JavUID·OpenList] 离线任务已存在，尝试复用或等待目录 folder={job_folder_path} "
+                f"user_id={owner_user_id}: {task_ids_or_err}"
+            )
+            task_ids_or_err = []
+        else:
+            current_entries = await client.list_dir(job_folder_path, refresh=True)
+            if isinstance(current_entries, list) and not current_entries:
+                await client.remove_path(job_folder_path)
+            logger.warning(f"[JavUID·OpenList] 提交离线任务失败 tool={tool}: {task_ids_or_err}")
+            return "提交离线任务失败，请稍后重试。"
+
+    effective_timeout = parse_timeout
+    if duplicate_task:
+        reused_now = await client.collect_files_recursive(job_folder_path)
+        if isinstance(reused_now, list) and reused_now:
+            return DrivePreparedJob(
+                provider=PROVIDER_OPENLIST,
+                owner_user_id=owner_user_id,
+                owner_bot_id=owner_bot_id,
+                account=f"OpenList({tool})",
+                folder_path=job_folder_path,
+                job_folder_id=job_folder_path,
+                files=reused_now,
+            )
+        # 若 OpenList 当前无未完成任务，缩短兜底等待时间，避免历史残留记录导致长时间阻塞
+        undone_tasks = await client.list_offline_tasks("undone")
+        if undone_tasks is not None and not undone_tasks:
+            effective_timeout = min(parse_timeout, 15.0)
 
     collected_or_err = await _wait_for_openlist_files(
         client,
         job_folder_path=job_folder_path,
         task_ids=task_ids_or_err,
-        parse_timeout=parse_timeout,
+        parse_timeout=effective_timeout,
         poll_interval=poll_interval,
     )
     if isinstance(collected_or_err, str):
+        if duplicate_task:
+            logger.warning(
+                f"[JavUID·OpenList] 命中重复任务但未获取到文件 folder={job_folder_path}: {collected_or_err}"
+            )
+            return (
+                "检测到云端已存在相同的离线任务记录，但复用目录中未找到文件；"
+                "可能此前文件已被清理，请联系管理员清理云端离线记录后重试。"
+            )
         return collected_or_err
 
     if not collected_or_err:

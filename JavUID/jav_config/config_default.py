@@ -272,7 +272,7 @@ CONFIG_DEFAULT: Dict[str, GSC] = {
     ),
     "openlist_auto_delete": GsBoolConfig(
         title="OpenList 单文件解析后删除临时目录",
-        desc="仅对单文件直出模式生效；若直链模式为 OpenList直链(/d/) 请保持关闭，否则删除后链接会立即失效",
+        desc="当前 OpenList 已启用按链接哈希目录复用，复用目录会自动跳过删除以免影响他人或触发 10008",
         data=False,
     ),
 }

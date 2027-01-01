@@ -33,6 +33,7 @@ from .openlist_drive import (
     build_openlist_config,
     delete_openlist_folder,
     fetch_openlist_direct_links,
+    is_openlist_reusable_folder,
     submit_and_collect_openlist_link,
 )
 from .guangyapan_drive import (
@@ -559,7 +560,16 @@ async def jav_magnet_parse_cmd(bot: Bot, ev: Event) -> None:
             return
 
         deleted_temp = False
-        if auto_delete:
+        is_reusable_openlist = isinstance(account_or_err, OpenListConfig) and is_openlist_reusable_folder(
+            prepared.job_folder_id
+        )
+        if auto_delete and is_reusable_openlist:
+            logger.info(
+                f"[JavUID·OpenList] 复用目录已跳过自动删除 folder={prepared.folder_path} "
+                "（避免影响其他用户及重复解析触发 10008）"
+            )
+            _DIR_SESSION_CACHE.set(cache_key, session, ttl=_DIR_CACHE_TTL_SEC)
+        elif auto_delete:
             del_err = await _delete_temp_folder(
                 provider,
                 account_or_err,
@@ -707,6 +717,18 @@ async def jav_magnet_clean_cmd(bot: Bot, ev: Event) -> None:
     session = _DIR_SESSION_CACHE.get(cache_key)
     if session is None:
         await bot.send("[JavUID] 当前没有待清理的磁力解析临时目录。", at_sender=at_sender)
+        return
+
+    if session.provider == PROVIDER_OPENLIST and is_openlist_reusable_folder(session.job_folder_id):
+        _DIR_SESSION_CACHE.delete(cache_key)
+        logger.info(
+            f"[JavUID·磁力解析] 已清除本地目录缓存（保留 OpenList 复用目录） "
+            f"user_id={ev.user_id} folder={session.folder_path}"
+        )
+        await bot.send(
+            "[JavUID] 已清除当前目录缓存（OpenList 复用目录已保留，避免重复解析报错或影响他人）。",
+            at_sender=at_sender,
+        )
         return
 
     proxy, timeout, _, _, _, _, _, _, _ = _read_provider_parse_config(session.provider)

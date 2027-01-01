@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import re
+import base64
+import hashlib
 from dataclasses import dataclass
 from urllib.parse import urlsplit, parse_qsl, quote_plus
 
@@ -125,6 +127,32 @@ def normalize_parse_source(raw: str) -> str | None:
     if lower.startswith(("ed2k://", "thunder://", "http://", "https://", "ftp://")):
         return cleaned
     return None
+
+
+def compute_parse_source_key(raw: str) -> str | None:
+    """生成用于目录复用的稳定标识（磁力优先归一为小写 40 位 btih 哈希，其他链接取 SHA-256 摘要）。"""
+    source_url = normalize_parse_source(raw)
+    if source_url is None:
+        return None
+
+    if source_url.lower().startswith("magnet:?"):
+        parsed = urlsplit(source_url)
+        for key, value in parse_qsl(parsed.query, keep_blank_values=False):
+            if key.lower() != "xt":
+                continue
+            val = value.strip()
+            if val.lower().startswith("urn:btih:"):
+                raw_hash = val[9:].strip()
+                if _HEX_HASH_RE.match(raw_hash):
+                    return f"btih-{raw_hash.lower()}"
+                if _BASE32_HASH_RE.match(raw_hash):
+                    try:
+                        return f"btih-{base64.b32decode(raw_hash.upper()).hex()}"
+                    except ValueError:
+                        pass
+
+    digest = hashlib.sha256(source_url.encode("utf-8")).hexdigest()[:32]
+    return f"src-{digest}"
 
 
 def format_file_size(size: int) -> str:
