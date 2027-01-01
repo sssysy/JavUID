@@ -376,10 +376,11 @@ def _format_http_error(resp: CurlResponse, action: str) -> str:
     if resp.status_code == 403:
         cf_mitigated = resp.headers.get("cf-mitigated", "")
         if cf_mitigated or "Just a moment" in resp.text or "challenges.cloudflare.com" in resp.text:
-            return (
-                "访问 whos.tv 触发 Cloudflare 质询拦截（HTTP 403），"
+            logger.warning(
+                "[JavUID] 访问 whos.tv 触发 Cloudflare 质询拦截（HTTP 403），"
                 "请自备干净的家宽/住宅代理并在插件配置中填写 proxy，或尝试切换 whos_fingerprint 指纹"
             )
+            return "搜图服务暂时受限（HTTP 403），请稍后再试或联系管理员。"
     return f"{action}失败（HTTP {resp.status_code}）"
 
 
@@ -489,4 +490,4 @@ async def search_image_on_whos(
             return "whos.tv 搜图轮询超时，请稍后重试"
     except (RequestsError, CurlError) as exc:
         logger.warning(f"[JavUID] 请求 whos.tv 失败: {exc}")
-        return f"请求 whos.tv 失败：{exc}"
+        return "搜图请求失败，请稍后重试。"

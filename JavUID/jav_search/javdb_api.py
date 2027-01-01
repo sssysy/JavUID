@@ -120,9 +120,11 @@ def _build_headers(referer: str, cookies: dict[str, str]) -> dict[str, str]:
 def _check_page_block(text: str, final_url: str) -> tuple[str, bool]:
     """检测地区/Cloudflare 拦截或登录墙；返回 (错误文案, 是否需要登录)。"""
     if "Just a moment" in text or "cf-turnstile" in text or "Cloudflare" in text:
-        return "访问 JavDB 被 Cloudflare 拦截，请更换代理节点或稍后重试", False
+        logger.warning("[JavUID·搜索] 访问 JavDB 被 Cloudflare 拦截，请检查代理节点")
+        return "访问 JavDB 被 Cloudflare 拦截，请稍后重试。", False
     if "Due to copyright restrictions" in text:
-        return "当前出口 IP 受版权地区限制（如日本节点），请更换非日本代理", False
+        logger.warning("[JavUID·搜索] 访问 JavDB 触发版权地区限制，请更换非日本代理节点")
+        return "当前访问地区受版权限制，请稍后重试或联系管理员。", False
     if (
         "此內容需要登入才能查看" in text
         or "此内容需要登录才能查看" in text
@@ -442,7 +444,7 @@ async def query_javdb(
             return JavDBQueryOutcome(error=err, need_login=need_login, refreshed_cookie=refreshed)
     except httpx.HTTPError as exc:
         logger.warning(f"[JavUID·搜索] 请求 JavDB 失败: {exc}")
-        return JavDBQueryOutcome(error=f"请求 JavDB 失败：{exc}")
+        return JavDBQueryOutcome(error="请求 JavDB 失败，请稍后重试。")
 
 
 def _compute_refreshed_cookie(initial_session: str, cookies: dict[str, str]) -> str:

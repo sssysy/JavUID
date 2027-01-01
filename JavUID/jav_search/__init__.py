@@ -4,6 +4,7 @@ import asyncio
 
 from gsuid_core.sv import SV
 from gsuid_core.bot import Bot
+from gsuid_core.logger import logger
 from gsuid_core.models import Event, Message
 from gsuid_core.segment import MessageSegment
 from gsuid_core.utils.image.image_io import (
@@ -66,7 +67,8 @@ async def _load_source_image_bytes(
     """将 Event 中的图片引用（内联/本地/远程 URL）解析为有效图片字节。"""
     local_bytes, err = decode_local_or_inline_image_bytes(source, allow_raw_base64=False)
     if err is not None:
-        return err
+        logger.warning(f"[JavUID·搜图] 读取源图片失败: {err}")
+        return "读取图片失败，请重新发送有效图片"
     if local_bytes is not None:
         if sniff_image_mime(local_bytes) is None:
             return "无法识别的图片格式，请发送 JPG / PNG / GIF / WebP 图片"
@@ -378,7 +380,7 @@ async def jav_code_search(bot: Bot, ev: Event) -> None:
         if cookie_owner is None:
             await bot.send("JavDB 游客搜索触发访问频控（HTTP 403），建议发送 jav登录 绑定账号后重试，或稍后再试。")
             return
-        await bot.send("JavDB 搜索接口触发访问频控（HTTP 403），请稍后再试或更换代理节点。")
+        await bot.send("JavDB 搜索接口触发访问频控（HTTP 403），请稍后再试。")
         return
 
     if outcome.error:

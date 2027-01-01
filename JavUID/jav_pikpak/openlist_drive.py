@@ -152,11 +152,13 @@ def build_openlist_config(
     """校验并构建 OpenList 配置对象；缺少必填项或格式有误时返回中文错误提示。"""
     norm_url = normalize_openlist_base_url(base_url)
     if norm_url is None:
-        return "OpenList 服务地址未配置或格式有误，请在控制台填写 openlist_base_url（如 http://127.0.0.1:5244）。"
+        logger.warning("[JavUID·OpenList] openlist_base_url 未配置或格式有误")
+        return "磁力解析服务未就绪，请联系管理员。"
 
     norm_token = normalize_openlist_token(token)
     if not norm_token:
-        return "OpenList API 令牌未配置，请在控制台填写 openlist_token（后台「设置 -> 其他 -> 令牌」获取）。"
+        logger.warning("[JavUID·OpenList] openlist_token 未配置")
+        return "磁力解析服务未就绪，请联系管理员。"
 
     cleaned_policy = delete_policy.strip()
     norm_policy = cleaned_policy if cleaned_policy in _VALID_DELETE_POLICIES else "delete_on_upload_succeed"
@@ -310,26 +312,33 @@ class OpenListDriveClient:
                     headers=headers,
                 )
         except httpx.TimeoutException:
-            return f"请求 OpenList 超时（{endpoint}）"
+            logger.warning(f"[JavUID·OpenList] 请求超时 endpoint={endpoint}")
+            return "请求磁力解析服务超时，请稍后重试。"
         except httpx.HTTPError as exc:
-            return f"连接 OpenList 失败：{exc}"
+            logger.warning(f"[JavUID·OpenList] 连接失败 endpoint={endpoint}: {exc}")
+            return "连接磁力解析服务失败，请稍后重试。"
 
         try:
             payload: object = resp.json()
         except ValueError:
-            return f"OpenList 返回非 JSON 响应（HTTP {resp.status_code}）"
+            logger.warning(f"[JavUID·OpenList] 返回非 JSON 响应 endpoint={endpoint} status={resp.status_code}")
+            return f"磁力解析服务返回异常响应（HTTP {resp.status_code}）。"
 
         if not isinstance(payload, dict):
-            return f"OpenList 返回格式异常（HTTP {resp.status_code}）"
+            logger.warning(f"[JavUID·OpenList] 返回格式异常 endpoint={endpoint} status={resp.status_code}")
+            return f"磁力解析服务返回格式异常（HTTP {resp.status_code}）。"
 
         code = _parse_int(payload.get("code"), resp.status_code)
         msg = str(payload.get("message") or "").strip()
         if code != 200:
             if code == 401:
-                return f"OpenList 鉴权失败（{msg or '令牌无效或已过期'}），请检查 openlist_token。"
+                logger.warning(f"[JavUID·OpenList] 鉴权失败 endpoint={endpoint} msg={msg}")
+                return "磁力解析服务鉴权失败，请联系管理员。"
             if code == 403:
-                return f"OpenList 权限不足（{msg or '当前令牌无权执行此操作'}），请在后台开启对应权限。"
-            return msg or f"OpenList 接口报错（code={code}）"
+                logger.warning(f"[JavUID·OpenList] 权限不足 endpoint={endpoint} msg={msg}")
+                return "磁力解析服务权限不足，请联系管理员。"
+            logger.warning(f"[JavUID·OpenList] 接口报错 endpoint={endpoint} code={code} msg={msg}")
+            return "磁力解析服务返回错误，请稍后重试。"
         return payload
 
     async def list_offline_download_tools(self) -> list[str] | str:
@@ -363,7 +372,7 @@ class OpenListDriveClient:
     async def remove_path(self, full_path: str) -> str | None:
         norm_path = normalize_openlist_path(full_path)
         if norm_path == "/":
-            return "出于安全考虑，拒绝删除 OpenList 根目录。"
+            return "拒绝删除根目录。"
         parent = posixpath.dirname(norm_path) or "/"
         name = posixpath.basename(norm_path)
         if not name:
@@ -584,10 +593,11 @@ async def _wait_for_openlist_files(
             task_status, from_done = await _query_task_state(client, target_tid)
             if task_status is not None:
                 if task_status.is_canceled():
-                    return "OpenList 离线任务已取消。"
+                    return "离线任务已取消。"
                 if task_status.is_failed(from_done_list=from_done):
                     detail = task_status.error or task_status.status or "未知错误"
-                    return f"OpenList 离线任务失败：{detail}"
+                    logger.warning(f"[JavUID·OpenList] 离线任务失败 tid={target_tid} detail={detail}")
+                    return "离线任务执行失败，请稍后重试。"
                 if task_status.is_succeeded():
                     task_succeeded = True
 
@@ -603,13 +613,13 @@ async def _wait_for_openlist_files(
             if isinstance(collected, list) and collected:
                 return collected
             if task_succeeded:
-                return (
-                    f"OpenList 离线任务已标记完成，但等待目标目录同步文件超时（{int(parse_timeout)} 秒）。"
-                    f"请稍后在网盘目录 {job_folder_path} 查看。"
+                logger.warning(
+                    f"[JavUID·OpenList] 离线任务完成但同步文件超时 folder={job_folder_path} timeout={int(parse_timeout)}s"
                 )
+                return f"离线任务已完成，但等待文件同步超时（{int(parse_timeout)} 秒），请稍后重试。"
             return (
-                f"等待 OpenList 离线下载完成超时（{int(parse_timeout)} 秒）。"
-                "若是冷门无云端缓存的资源，任务仍在后台下载中，稍后可在 OpenList 后台任务列表查看。"
+                f"等待离线解析超时（{int(parse_timeout)} 秒）。"
+                "若是冷门无云端缓存的资源，可能仍在后台处理中，请稍后重试。"
             )
         await asyncio.sleep(min(poll_interval, remaining))
 
@@ -637,26 +647,29 @@ async def submit_and_collect_openlist_link(
     if not tool:
         tools_or_err = await client.list_offline_download_tools()
         if isinstance(tools_or_err, str):
-            return f"查询 OpenList 离线下载工具失败：{tools_or_err}"
+            logger.warning(f"[JavUID·OpenList] 查询离线下载工具失败: {tools_or_err}")
+            return "磁力解析服务暂不可用，请联系管理员。"
         picked = _pick_auto_tool(tools_or_err, root_folder)
         if picked is None:
             tool_list_text = "、".join(tools_or_err) if tools_or_err else "（无可用工具）"
-            return (
-                "未能在控制台配置 openlist_offline_tool，且无法自动确定离线下载工具。"
-                f"当前 OpenList 可用工具：{tool_list_text}"
+            logger.warning(
+                f"[JavUID·OpenList] 未配置 openlist_offline_tool 且无法自动匹配；当前可用工具：{tool_list_text}"
             )
+            return "磁力解析服务配置未完成，请联系管理员。"
         tool = picked
 
     target_root = normalize_openlist_path(root_folder)
     root_err = await client.make_dir(target_root)
     if root_err is not None:
-        return f"准备 OpenList 解析目录失败（{target_root}）：{root_err}"
+        logger.warning(f"[JavUID·OpenList] 准备解析目录失败 root={target_root}: {root_err}")
+        return "准备解析目录失败，请稍后重试或联系管理员。"
 
     job_folder_name = f"job-{datetime.now().strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(2)}"
     job_folder_path = _join_openlist_path(target_root, job_folder_name)
     job_err = await client.make_dir(job_folder_path)
     if job_err is not None:
-        return f"创建 OpenList 临时任务目录失败（{job_folder_path}）：{job_err}"
+        logger.warning(f"[JavUID·OpenList] 创建临时任务目录失败 folder={job_folder_path}: {job_err}")
+        return "创建临时任务目录失败，请稍后重试。"
 
     logger.info(
         f"[JavUID·OpenList] 提交离线解析任务 tool={tool} folder={job_folder_path} user_id={owner_user_id}"
@@ -665,7 +678,8 @@ async def submit_and_collect_openlist_link(
     task_ids_or_err = await client.add_offline_download(source_url, job_folder_path, tool)
     if isinstance(task_ids_or_err, str):
         await client.remove_path(job_folder_path)
-        return f"提交 OpenList 离线任务失败（tool={tool}）：{task_ids_or_err}"
+        logger.warning(f"[JavUID·OpenList] 提交离线任务失败 tool={tool}: {task_ids_or_err}")
+        return "提交离线任务失败，请稍后重试。"
 
     collected_or_err = await _wait_for_openlist_files(
         client,
@@ -678,7 +692,7 @@ async def submit_and_collect_openlist_link(
         return collected_or_err
 
     if not collected_or_err:
-        return "OpenList 离线任务已完成，但目标目录中未检测到可用文件。"
+        return "离线任务已完成，但未检测到可用文件。"
 
     return DrivePreparedJob(
         provider=PROVIDER_OPENLIST,

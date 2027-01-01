@@ -179,10 +179,11 @@ def _format_avscan_http_error(resp: httpx.Response) -> str:
     if resp.status_code == 403:
         cf_mitigated = resp.headers.get("cf-mitigated", "")
         if cf_mitigated or "Just a moment" in resp.text or "challenges.cloudflare.com" in resp.text:
-            return (
-                "访问 avscan.cc 触发 Cloudflare 质询拦截（HTTP 403），"
+            logger.warning(
+                "[JavUID] 访问 avscan.cc 触发 Cloudflare 质询拦截（HTTP 403），"
                 "可尝试在插件配置中勾选 avscan.cc 代理，或将搜图引擎切换为 whos.tv"
             )
+            return "搜图服务暂时受限（HTTP 403），请稍后再试或联系管理员。"
     detail = ""
     try:
         err_payload = resp.json()
@@ -221,7 +222,7 @@ async def search_image_on_avscan(
             )
     except httpx.HTTPError as exc:
         logger.warning(f"[JavUID] 请求 avscan.cc 失败: {exc}")
-        return f"请求 avscan.cc 失败：{exc}"
+        return "搜图请求失败，请稍后重试。"
 
     if resp.status_code != 200:
         return _format_avscan_http_error(resp)

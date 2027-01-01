@@ -409,7 +409,8 @@ class PikPakDriveClient:
                         json=payload,
                     )
             except httpx.HTTPError as exc:
-                return f"请求网盘接口失败（请检查网络或代理配置）：{exc}"
+                logger.warning(f"[JavUID·PikPak] 请求网盘接口失败 path={path}: {exc}")
+                return "请求网盘接口失败，请稍后重试。"
 
             data = _parse_json_dict(resp.content)
             api_err = _extract_api_error(data, resp.status_code)
@@ -784,7 +785,7 @@ async def _wait_for_transferred_files(
                 return items
             return (
                 f"等待云端离线完成超时（{int(parse_timeout)} 秒）。"
-                "若是冷门无云端缓存的资源，文件仍在网盘后台下载中，稍后可在网盘目录查看。"
+                "若是冷门无云端缓存的资源，可能仍在云端下载中，请稍后重试。"
             )
         await asyncio.sleep(min(poll_interval, remaining))
 

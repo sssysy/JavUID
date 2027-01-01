@@ -102,7 +102,8 @@ async def _send_login_link(
     use_forward = isinstance(raw_forward, bool) and raw_forward and ev.group_id is not None
 
     ttl_min = max(1, round(ttl_sec / 60))
-    extra_tip = "" if is_configured else "\n（当前未配置 login_url，外网访问请在控制台配置反代域名）"
+    if not is_configured:
+        logger.warning("[JavUID·登录] 未配置 login_url，生成的登录链接使用核心默认 HOST:PORT")
 
     if use_qr:
         qr_file = QR_PATH / f"jav_login_{ev.user_id}_{secrets.token_hex(4)}.gif"
@@ -111,7 +112,7 @@ async def _send_login_link(
             segments: list[Message] = [
                 MessageSegment.text(
                     f"[JavUID] 您的 ID 为【{ev.user_id}】\n"
-                    f"请扫描二维码打开网页完成 JavDB 登录（{ttl_min} 分钟内有效，请勿使用他人链接）。{extra_tip}"
+                    f"请扫描二维码打开网页完成 JavDB 登录（{ttl_min} 分钟内有效，请勿使用他人链接）。"
                 ),
                 MessageSegment.image(qr_bytes),
             ]
@@ -128,7 +129,7 @@ async def _send_login_link(
         f"[JavUID] 您的 ID 为【{ev.user_id}】",
         "请打开下方链接完成 JavDB 登录：",
         login_page_url,
-        f"{ttl_min} 分钟内有效，请勿使用他人链接！{extra_tip}",
+        f"{ttl_min} 分钟内有效，请勿使用他人链接！",
     ]
     if use_forward:
         await bot.send(MessageSegment.node(lines))

@@ -296,7 +296,7 @@ async def start_qr_login(
             resp = await client.post(url, headers=headers, json=payload)
     except httpx.HTTPError as exc:
         logger.warning(f"[JavUID·PikPak] 申请扫码会话失败: {exc}")
-        return f"连接 PikPak 失败（请检查代理配置 proxy）：{exc}"
+        return "连接 PikPak 失败，请稍后重试。"
 
     data = _parse_json_dict(resp.content)
     if resp.status_code != 200 or data is None:
@@ -345,7 +345,7 @@ async def poll_qr_login(
             resp = await client.post(url, headers=headers, json=payload)
     except httpx.HTTPError as exc:
         logger.debug(f"[JavUID·PikPak] 扫码轮询瞬时网络错误: {exc}")
-        return PikPakPollResult(state="pending", message=str(exc))
+        return PikPakPollResult(state="pending")
 
     data = _parse_json_dict(resp.content)
     if resp.status_code == 200 and data is not None:
@@ -422,7 +422,7 @@ async def refresh_pikpak_token(
             resp = await client.post(url, headers=headers, json=payload)
     except httpx.HTTPError as exc:
         logger.warning(f"[JavUID·PikPak] 令牌续期网络失败: {exc}")
-        return f"PikPak 令牌续期网络异常（请检查代理）：{exc}"
+        return "PikPak 令牌续期网络异常，请稍后重试。"
 
     data = _parse_json_dict(resp.content)
     if resp.status_code == 200 and data is not None:
@@ -480,7 +480,8 @@ async def init_web_captcha_token(
         async with _build_client(proxy, timeout) as client:
             resp = await client.post(url, headers=headers, json=payload)
     except httpx.HTTPError as exc:
-        return f"申请 PikPak 风控令牌网络失败：{exc}"
+        logger.warning(f"[JavUID·PikPak] 申请风控令牌网络失败: {exc}")
+        return "申请 PikPak 风控令牌网络失败，请稍后重试。"
 
     data = _parse_json_dict(resp.content)
     if resp.status_code != 200 or data is None:
@@ -490,7 +491,8 @@ async def init_web_captcha_token(
 
     verify_url = _str_field(data, "url")
     if verify_url:
-        return f"PikPak 触发人机验证，无法自动获取风控令牌（请更换代理节点后重试）：{verify_url}"
+        logger.warning(f"[JavUID·PikPak] 触发人机验证 verify_url={verify_url}")
+        return "PikPak 触发人机验证，暂时无法自动完成，请稍后重试或联系管理员。"
 
     captcha_token = _str_field(data, "captcha_token")
     if not captcha_token:

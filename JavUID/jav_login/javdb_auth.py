@@ -125,9 +125,11 @@ def _build_client(proxy: str, timeout: float) -> httpx.AsyncClient:
 
 def _check_blocked_html(text: str) -> str | None:
     if "Just a moment" in text or "cf-turnstile" in text or "Cloudflare" in text:
-        return "访问 JavDB 被 Cloudflare 拦截，请更换代理节点后重试"
+        logger.warning("[JavUID·登录] 访问 JavDB 被 Cloudflare 拦截，请检查代理节点")
+        return "访问 JavDB 被 Cloudflare 拦截，请稍后重试。"
     if "Due to copyright restrictions" in text:
-        return "当前出口 IP 受版权地区限制（如日本节点），请更换非日本代理"
+        logger.warning("[JavUID·登录] 访问 JavDB 触发版权地区限制，请更换非日本代理节点")
+        return "当前访问地区受版权限制，请稍后重试或联系管理员。"
     return None
 
 
@@ -231,7 +233,7 @@ async def init_login_session(
             return JavDBSessionDraft(base_url=root, csrf_token=csrf_token, cookies=cookies)
     except httpx.HTTPError as exc:
         logger.warning(f"[JavUID·登录] 初始化 JavDB 登录页失败: {exc}")
-        return f"连接 JavDB 失败：{exc}"
+        return "连接 JavDB 失败，请稍后重试。"
 
 
 async def fetch_captcha_image(
@@ -261,7 +263,7 @@ async def fetch_captcha_image(
             return resp.content, media_type
     except httpx.HTTPError as exc:
         logger.warning(f"[JavUID·登录] 拉取 JavDB 验证码失败: {exc}")
-        return f"拉取验证码失败：{exc}"
+        return "拉取验证码失败，请稍后重试。"
 
 
 async def _verify_session_cookies(
@@ -295,7 +297,7 @@ async def _verify_session_cookies(
             return JavDBLoginResult(account=account, cookie=cookie_str)
     except httpx.HTTPError as exc:
         logger.warning(f"[JavUID·登录] 校验 JavDB 登录态失败: {exc}")
-        return f"校验登录态失败：{exc}"
+        return "校验登录态失败，请稍后重试。"
 
 
 async def submit_password_login(
@@ -350,7 +352,7 @@ async def submit_password_login(
             merged_cookies = dict(draft.cookies)
     except httpx.HTTPError as exc:
         logger.warning(f"[JavUID·登录] 提交 JavDB 登录失败: {exc}")
-        return f"提交登录请求失败：{exc}"
+        return "提交登录请求失败，请稍后重试。"
 
     return await _verify_session_cookies(
         draft.base_url,

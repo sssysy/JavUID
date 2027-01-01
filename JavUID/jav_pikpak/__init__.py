@@ -387,7 +387,7 @@ def _format_webapp_play_text(
         lines.append(f"已选 {len(files)} 个文件")
     lines.append(f"在线观看：{play_url}")
     if not is_configured:
-        lines.append("（当前未配置 login_url，外网访问请在控制台填写 WebApp 反代域名）")
+        logger.warning("[JavUID·播放页] 未配置 login_url，生成的播放链接使用核心默认 HOST:PORT")
     if warnings:
         lines.append("部分提示：\n" + "\n".join(f"- {w}" for w in warnings[:3]))
     return "\n".join(lines)
@@ -488,8 +488,7 @@ async def jav_magnet_parse_cmd(bot: Bot, ev: Event) -> None:
     if not raw_link:
         await bot.send(
             "[JavUID] 用法：javcl解析 <磁链/InfoHash/下载链接>\n"
-            "可选临时指定目录：javcl解析 目录=JavUID <链接>\n"
-            f"当前默认保存目录：{default_folder or '默认下载目录'}",
+            "可选临时指定目录：javcl解析 目录=<目录名> <链接>",
             at_sender=at_sender,
         )
         return
@@ -511,9 +510,8 @@ async def jav_magnet_parse_cmd(bot: Bot, ev: Event) -> None:
         await bot.send(f"[JavUID] {account_or_err}", at_sender=at_sender)
         return
 
-    folder_tip = target_folder or "默认下载目录"
     await bot.send(
-        f"[JavUID] 已提交磁力解析任务（保存至：{folder_tip}），正在等待云端缓存...",
+        "[JavUID] 已提交磁力解析任务，正在等待云端缓存...",
         at_sender=at_sender,
     )
 
@@ -572,10 +570,10 @@ async def jav_magnet_parse_cmd(bot: Bot, ev: Event) -> None:
             if del_err is None:
                 deleted_temp = True
                 if isinstance(account_or_err, OpenListConfig) and not account_or_err.prefer_raw_url:
-                    warnings.append(
-                        "当前为 OpenList直链(/d/) 模式，临时目录删除后链接将失效；"
-                        "如需保留访问请关闭 openlist_auto_delete。"
+                    logger.warning(
+                        "[JavUID·OpenList] 当前为直链(/d/)模式且开启了 openlist_auto_delete，临时目录删除后链接将失效"
                     )
+                    warnings.append("临时文件已自动清理，当前链接可能失效，请联系管理员检查设置。")
             else:
                 warnings.append(f"清理临时目录失败：{del_err}")
         else:
@@ -737,4 +735,4 @@ async def jav_magnet_clean_cmd(bot: Bot, ev: Event) -> None:
         f"[JavUID·磁力解析] 已清理临时目录 provider={session.provider} "
         f"user_id={ev.user_id} folder={session.folder_path}"
     )
-    await bot.send(f"[JavUID] 已删除云端临时目录：{session.folder_path}", at_sender=at_sender)
+    await bot.send("[JavUID] 已删除云端临时目录。", at_sender=at_sender)

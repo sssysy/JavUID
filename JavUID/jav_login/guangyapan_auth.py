@@ -250,7 +250,7 @@ async def start_qr_login(
             resp = await client.post(url, headers=headers, json=payload)
     except httpx.HTTPError as exc:
         logger.warning(f"[JavUID·光鸭云盘] 申请扫码会话失败: {exc}")
-        return f"连接光鸭云盘失败（请检查网络或代理配置）：{exc}"
+        return "连接光鸭云盘失败，请稍后重试。"
 
     data = _parse_json_dict(resp.content)
     if resp.status_code != 200 or data is None:
@@ -299,7 +299,7 @@ async def poll_qr_login(
             resp = await client.post(url, headers=headers, json=payload)
     except httpx.HTTPError as exc:
         logger.debug(f"[JavUID·光鸭云盘] 扫码轮询瞬时网络错误: {exc}")
-        return GuangYaPanPollResult(state="pending", message=str(exc))
+        return GuangYaPanPollResult(state="pending")
 
     data = _parse_json_dict(resp.content)
     if resp.status_code == 200 and data is not None:
@@ -383,7 +383,7 @@ async def refresh_guangyapan_token(
             resp = await client.post(url, headers=headers, json=payload)
     except httpx.HTTPError as exc:
         logger.warning(f"[JavUID·光鸭云盘] 令牌续期网络失败: {exc}")
-        return f"光鸭云盘令牌续期网络异常：{exc}"
+        return "光鸭云盘令牌续期网络异常，请稍后重试。"
 
     data = _parse_json_dict(resp.content)
     if resp.status_code == 200 and data is not None:

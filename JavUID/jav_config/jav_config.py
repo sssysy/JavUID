@@ -51,7 +51,7 @@ _PROVIDER_DISPLAY_NAME: dict[DriveProvider, str] = {
 _PROVIDER_LOGIN_CMD: dict[DriveProvider, str] = {
     PROVIDER_PIKPAK: "javpp登录",
     PROVIDER_GUANGYAPAN: "javgy登录",
-    PROVIDER_OPENLIST: "控制台配置 openlist_base_url 与 openlist_token",
+    PROVIDER_OPENLIST: "联系管理员",
 }
 
 

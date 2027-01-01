@@ -137,8 +137,9 @@ async def start_drive_qr_login(bot: Bot, ev: Event, provider: DriveProvider) -> 
     """触发指定网盘渠道的 App 扫码登录：发二维码、轮询换取令牌并落库。"""
     at_sender = ev.group_id is not None
     if provider == PROVIDER_OPENLIST:
+        logger.warning("[JavUID·OpenList] 收到扫码登录指令，但 OpenList 渠道不支持扫码登录")
         await bot.send(
-            "[JavUID] OpenList 渠道无需扫码登录，请在控制台配置 openlist_base_url 与 openlist_token。",
+            "[JavUID] 当前渠道无需扫码登录，请联系管理员。",
             at_sender=at_sender,
         )
         return
@@ -295,7 +296,7 @@ async def ensure_drive_session(
 ) -> CloudDriveUser | str:
     """获取指定用户在指定渠道的可用会话；访问令牌临近过期或失效时自动续期并落库。"""
     if provider == PROVIDER_OPENLIST:
-        return "OpenList 渠道无需登录态续期，请在控制台配置 openlist_base_url 与 openlist_token。"
+        return "当前渠道无需登录态续期。"
     display_name = get_provider_display_name(provider)
     login_cmd = get_provider_login_cmd(provider)
     lock = _get_refresh_lock(user_id, bot_id, provider)
