@@ -9,11 +9,12 @@ from ..utils.resource.RESOURCE_PATH import CONFIG_PATH
 
 JAV_CONFIG = StringConfig("JavUID", CONFIG_PATH, CONFIG_DEFAULT)
 
-DriveProvider = Literal["pikpak", "guangyapan"]
+DriveProvider = Literal["pikpak", "guangyapan", "openlist"]
 ImageSearchProvider = Literal["avscan", "whos"]
 
 PROVIDER_PIKPAK: DriveProvider = "pikpak"
 PROVIDER_GUANGYAPAN: DriveProvider = "guangyapan"
+PROVIDER_OPENLIST: DriveProvider = "openlist"
 
 SEARCH_PROVIDER_AVSCAN: ImageSearchProvider = "avscan"
 SEARCH_PROVIDER_WHOS: ImageSearchProvider = "whos"
@@ -23,6 +24,7 @@ PROXY_TARGET_WHOS = "whos.tv"
 PROXY_TARGET_JAVDB = "JavDB"
 PROXY_TARGET_PIKPAK = "PikPak"
 PROXY_TARGET_GUANGYAPAN = "光鸭云盘"
+PROXY_TARGET_OPENLIST = "OpenList"
 
 _IMAGE_SEARCH_PROXY_TARGET: dict[ImageSearchProvider, str] = {
     SEARCH_PROVIDER_AVSCAN: PROXY_TARGET_AVSCAN,
@@ -37,16 +39,19 @@ _IMAGE_SEARCH_DISPLAY_NAME: dict[ImageSearchProvider, str] = {
 _PROVIDER_PROXY_TARGET: dict[DriveProvider, str] = {
     PROVIDER_PIKPAK: PROXY_TARGET_PIKPAK,
     PROVIDER_GUANGYAPAN: PROXY_TARGET_GUANGYAPAN,
+    PROVIDER_OPENLIST: PROXY_TARGET_OPENLIST,
 }
 
 _PROVIDER_DISPLAY_NAME: dict[DriveProvider, str] = {
     PROVIDER_PIKPAK: "PikPak",
     PROVIDER_GUANGYAPAN: "光鸭云盘",
+    PROVIDER_OPENLIST: "OpenList",
 }
 
 _PROVIDER_LOGIN_CMD: dict[DriveProvider, str] = {
     PROVIDER_PIKPAK: "javpp登录",
     PROVIDER_GUANGYAPAN: "javgy登录",
+    PROVIDER_OPENLIST: "控制台配置 openlist_base_url 与 openlist_token",
 }
 
 
@@ -56,6 +61,8 @@ def normalize_provider(raw: object) -> DriveProvider:
         cleaned = raw.strip().lower()
         if cleaned in ("guangyapan", "gy", "光鸭", "光鸭云盘", "光鸭网盘"):
             return PROVIDER_GUANGYAPAN
+        if cleaned in ("openlist", "alist", "ol", "115", "115open", "115cloud"):
+            return PROVIDER_OPENLIST
     return PROVIDER_PIKPAK
 
 

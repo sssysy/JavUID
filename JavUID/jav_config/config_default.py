@@ -23,9 +23,9 @@ CONFIG_DEFAULT: Dict[str, GSC] = {
     ),
     "proxy_targets": GsListStrConfig(
         title="启用代理的服务",
-        desc="勾选需要通过上方代理地址访问的服务，未勾选的服务将直连（国内网盘建议保持直连）",
+        desc="勾选需要通过上方代理地址访问的服务，未勾选的服务将直连（国内网盘/内网服务建议保持直连）",
         data=["whos.tv", "JavDB", "PikPak"],
-        options=["avscan.cc", "whos.tv", "JavDB", "PikPak", "光鸭云盘"],
+        options=["avscan.cc", "whos.tv", "JavDB", "PikPak", "光鸭云盘", "OpenList"],
     ),
     "timeout": GsIntConfig(
         title="请求超时（秒）",
@@ -121,9 +121,10 @@ CONFIG_DEFAULT: Dict[str, GSC] = {
     ),
     "magnet_provider": GsStrConfig(
         title="磁力解析渠道",
-        desc="选择执行磁力解析时使用的网盘账号渠道（PikPak 使用 javpp登录，光鸭云盘使用 javgy登录）",
+        desc="选择执行磁力解析时使用的网盘账号渠道"
+        "（PikPak 使用 javpp登录，光鸭云盘使用 javgy登录，OpenList 在下方配置地址与令牌即可免登录接入）",
         data="PikPak",
-        options=["PikPak", "光鸭云盘"],
+        options=["PikPak", "光鸭云盘", "OpenList"],
     ),
     "divider_pikpak": GsDivider(
         title="PikPak 配置",
@@ -204,6 +205,74 @@ CONFIG_DEFAULT: Dict[str, GSC] = {
     "share_guangyapan_account": GsBoolConfig(
         title="共用有效光鸭云盘账号",
         desc="发起解析的用户本人未登录光鸭云盘时，是否回退共用数据库中已保存的有效光鸭云盘账号",
+        data=False,
+    ),
+    "divider_openlist": GsDivider(
+        title="OpenList 配置",
+        desc="通过 OpenList / AList v3 API 接入 115 等网盘的离线解析参数（无需插件内登录）",
+        data="OpenList 配置",
+    ),
+    "openlist_base_url": GsStrConfig(
+        title="OpenList 服务地址",
+        desc="OpenList 或 AList 服务端地址（如 http://127.0.0.1:5244 或 https://pan.example.com，末尾不要带路径）",
+        data="",
+    ),
+    "openlist_token": GsStrConfig(
+        title="OpenList API 令牌",
+        desc="在 OpenList 管理后台「设置 -> 其他 -> 令牌」获取的 Token（对应账号需具备创建离线下载任务权限）",
+        data="",
+    ),
+    "openlist_mount_path": GsStrConfig(
+        title="OpenList 解析根目录",
+        desc="挂载路径及解析子目录（如 /115/JavUID 或 /115，支持多级路径；"
+        "留空默认使用 /，每次解析会在此目录下创建临时 job 目录）",
+        data="/115/JavUID",
+    ),
+    "openlist_offline_tool": GsStrConfig(
+        title="OpenList 离线下载工具",
+        desc="提交离线任务时使用的 tool 名称（如 115 Open、115 Cloud、PikPak、aria2、qBittorrent、SimpleHttp）；"
+        "留空将尝试按挂载路径自动匹配服务器可用工具",
+        data="",
+    ),
+    "openlist_delete_policy": GsStrConfig(
+        title="OpenList 离线任务删除策略",
+        desc="传递给 OpenList add_offline_download 的 delete_policy 参数",
+        data="delete_on_upload_succeed",
+        options=["delete_on_upload_succeed", "delete_never", "delete_always"],
+    ),
+    "openlist_link_mode": GsStrConfig(
+        title="OpenList 直链模式",
+        desc="OpenList直链(/d/)：返回服务端代理/302 链接，推荐用于 115 等校验 UA 的网盘；"
+        "上游原始直链(raw_url)：直接返回网盘原始链接（注意 115 原始直链可能因 UA/IP 校验返回 403）",
+        data="OpenList直链(/d/)",
+        options=["OpenList直链(/d/)", "上游原始直链(raw_url)"],
+    ),
+    "openlist_folder_password": GsStrConfig(
+        title="OpenList 目录访问密码",
+        desc="若挂载目录在 OpenList 中设置了访问密码请在此填写，无密码请留空",
+        data="",
+    ),
+    "openlist_parse_timeout": GsIntConfig(
+        title="OpenList 解析超时（秒）",
+        desc="等待 OpenList 离线下载完成并出现目标文件的最长时间（默认 120 秒）",
+        data=120,
+        max_value=600,
+    ),
+    "openlist_poll_interval": GsIntConfig(
+        title="OpenList 轮询间隔（秒）",
+        desc="等待离线完成时查询任务与目录状态的间隔（默认 3 秒）",
+        data=3,
+        max_value=30,
+    ),
+    "openlist_max_files": GsIntConfig(
+        title="OpenList 单次最多提取直链数",
+        desc="单次 javcl获取 批量提取直链的上限（默认 5，避免高频触发限流）",
+        data=5,
+        max_value=20,
+    ),
+    "openlist_auto_delete": GsBoolConfig(
+        title="OpenList 单文件解析后删除临时目录",
+        desc="仅对单文件直出模式生效；若直链模式为 OpenList直链(/d/) 请保持关闭，否则删除后链接会立即失效",
         data=False,
     ),
 }

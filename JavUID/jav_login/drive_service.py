@@ -33,6 +33,7 @@ from .guangyapan_auth import (
 from ..jav_config.jav_config import (
     JAV_CONFIG,
     PROVIDER_PIKPAK,
+    PROVIDER_OPENLIST,
     PROVIDER_GUANGYAPAN,
     DriveProvider,
     normalize_provider,
@@ -135,6 +136,12 @@ async def _send_qr_message(
 async def start_drive_qr_login(bot: Bot, ev: Event, provider: DriveProvider) -> None:
     """触发指定网盘渠道的 App 扫码登录：发二维码、轮询换取令牌并落库。"""
     at_sender = ev.group_id is not None
+    if provider == PROVIDER_OPENLIST:
+        await bot.send(
+            "[JavUID] OpenList 渠道无需扫码登录，请在控制台配置 openlist_base_url 与 openlist_token。",
+            at_sender=at_sender,
+        )
+        return
     proxy, timeout, use_forward = _read_common_drive_config(provider)
     display_name = get_provider_display_name(provider)
     login_cmd = get_provider_login_cmd(provider)
@@ -287,6 +294,8 @@ async def ensure_drive_session(
     force_refresh: bool = False,
 ) -> CloudDriveUser | str:
     """获取指定用户在指定渠道的可用会话；访问令牌临近过期或失效时自动续期并落库。"""
+    if provider == PROVIDER_OPENLIST:
+        return "OpenList 渠道无需登录态续期，请在控制台配置 openlist_base_url 与 openlist_token。"
     display_name = get_provider_display_name(provider)
     login_cmd = get_provider_login_cmd(provider)
     lock = _get_refresh_lock(user_id, bot_id, provider)
@@ -450,6 +459,8 @@ async def refresh_all_expiring_drive_tokens() -> None:
         if now < record.expires_at - _KEEPALIVE_BEFORE_EXPIRY_SEC:
             continue
         provider = normalize_provider(record.provider)
+        if provider == PROVIDER_OPENLIST:
+            continue
         result = await ensure_drive_session(record.user_id, record.bot_id, provider, force_refresh=True)
         if isinstance(result, str):
             logger.warning(

@@ -28,6 +28,13 @@ from ..utils.render import (
     render_pikpak_dir_image,
 )
 from .player_router import create_play_session, is_webapp_player_enabled
+from .openlist_drive import (
+    OpenListConfig,
+    build_openlist_config,
+    delete_openlist_folder,
+    fetch_openlist_direct_links,
+    submit_and_collect_openlist_link,
+)
 from .guangyapan_drive import (
     delete_guangyapan_folder,
     fetch_guangyapan_direct_links,
@@ -35,6 +42,7 @@ from .guangyapan_drive import (
 )
 from ..jav_config.jav_config import (
     JAV_CONFIG,
+    PROVIDER_OPENLIST,
     PROVIDER_GUANGYAPAN,
     DriveProvider,
     get_provider_login_cmd,
@@ -82,21 +90,34 @@ def _session_key(user_id: str, bot_id: str) -> str:
 def _read_provider_parse_config(
     provider: DriveProvider,
 ) -> tuple[str, float, str, float, float, int, bool, bool, bool]:
-    prefix = "guangyapan" if provider == PROVIDER_GUANGYAPAN else "pikpak"
-    share_key = "share_guangyapan_account" if provider == PROVIDER_GUANGYAPAN else "share_pikpak_account"
+    if provider == PROVIDER_OPENLIST:
+        prefix = "openlist"
+        root_key = "openlist_mount_path"
+        default_root = "/115/JavUID"
+        share_key = ""
+    elif provider == PROVIDER_GUANGYAPAN:
+        prefix = "guangyapan"
+        root_key = "guangyapan_root_folder"
+        default_root = "JavUID"
+        share_key = "share_guangyapan_account"
+    else:
+        prefix = "pikpak"
+        root_key = "pikpak_root_folder"
+        default_root = "JavUID"
+        share_key = "share_pikpak_account"
 
     raw_timeout: object = JAV_CONFIG.get_config("timeout").data
-    raw_root_folder: object = JAV_CONFIG.get_config(f"{prefix}_root_folder").data
+    raw_root_folder: object = JAV_CONFIG.get_config(root_key).data
     raw_parse_timeout: object = JAV_CONFIG.get_config(f"{prefix}_parse_timeout").data
     raw_poll_interval: object = JAV_CONFIG.get_config(f"{prefix}_poll_interval").data
     raw_max_files: object = JAV_CONFIG.get_config(f"{prefix}_max_files").data
     raw_auto_delete: object = JAV_CONFIG.get_config(f"{prefix}_auto_delete").data
-    raw_share: object = JAV_CONFIG.get_config(share_key).data
+    raw_share: object = JAV_CONFIG.get_config(share_key).data if share_key else False
     raw_forward: object = JAV_CONFIG.get_config("login_forward").data
 
     proxy = get_proxy_for_provider(provider)
     timeout = float(raw_timeout) if isinstance(raw_timeout, (int, float)) and raw_timeout > 0 else 30.0
-    root_folder = raw_root_folder.strip() if isinstance(raw_root_folder, str) else "JavUID"
+    root_folder = raw_root_folder.strip() if isinstance(raw_root_folder, str) else default_root
     parse_timeout = (
         float(raw_parse_timeout) if isinstance(raw_parse_timeout, (int, float)) and raw_parse_timeout >= 15 else 120.0
     )
@@ -117,6 +138,25 @@ def _read_provider_parse_config(
         auto_delete,
         share_account,
         use_forward,
+    )
+
+
+def _read_openlist_config() -> OpenListConfig | str:
+    raw_base_url: object = JAV_CONFIG.get_config("openlist_base_url").data
+    raw_token: object = JAV_CONFIG.get_config("openlist_token").data
+    raw_mount_path: object = JAV_CONFIG.get_config("openlist_mount_path").data
+    raw_tool: object = JAV_CONFIG.get_config("openlist_offline_tool").data
+    raw_policy: object = JAV_CONFIG.get_config("openlist_delete_policy").data
+    raw_link_mode: object = JAV_CONFIG.get_config("openlist_link_mode").data
+    raw_password: object = JAV_CONFIG.get_config("openlist_folder_password").data
+    return build_openlist_config(
+        base_url=raw_base_url if isinstance(raw_base_url, str) else "",
+        token=raw_token if isinstance(raw_token, str) else "",
+        mount_path=raw_mount_path if isinstance(raw_mount_path, str) else "/115/JavUID",
+        offline_tool=raw_tool if isinstance(raw_tool, str) else "",
+        delete_policy=raw_policy if isinstance(raw_policy, str) else "delete_on_upload_succeed",
+        link_mode=raw_link_mode if isinstance(raw_link_mode, str) else "",
+        folder_password=raw_password if isinstance(raw_password, str) else "",
     )
 
 
@@ -196,7 +236,10 @@ async def _resolve_drive_account(
     provider: DriveProvider,
     *,
     share_account: bool,
-) -> CloudDriveUser | str:
+) -> CloudDriveUser | OpenListConfig | str:
+    if provider == PROVIDER_OPENLIST:
+        return _read_openlist_config()
+
     own = await CloudDriveUser.get_by_user(user_id, bot_id, provider)
     if own is not None and own.refresh_token:
         return await ensure_drive_session(user_id, bot_id, provider)
@@ -213,18 +256,32 @@ async def _resolve_drive_account(
 
 async def _submit_and_collect(
     provider: DriveProvider,
-    record: CloudDriveUser,
+    account: CloudDriveUser | OpenListConfig,
     raw_link: str,
     *,
+    owner_user_id: str,
+    owner_bot_id: str,
     root_folder: str,
     proxy: str,
     timeout: float,
     parse_timeout: float,
     poll_interval: float,
 ) -> DrivePreparedJob | str:
+    if isinstance(account, OpenListConfig):
+        return await submit_and_collect_openlist_link(
+            account,
+            raw_link,
+            owner_user_id=owner_user_id,
+            owner_bot_id=owner_bot_id,
+            root_folder=root_folder,
+            proxy=proxy,
+            timeout=timeout,
+            parse_timeout=parse_timeout,
+            poll_interval=poll_interval,
+        )
     if provider == PROVIDER_GUANGYAPAN:
         return await submit_and_collect_guangyapan_link(
-            record,
+            account,
             raw_link,
             root_folder=root_folder,
             proxy=proxy,
@@ -233,7 +290,7 @@ async def _submit_and_collect(
             poll_interval=poll_interval,
         )
     return await submit_and_collect_pikpak_link(
-        record,
+        account,
         raw_link,
         root_folder=root_folder,
         proxy=proxy,
@@ -245,22 +302,29 @@ async def _submit_and_collect(
 
 async def _fetch_direct_links(
     provider: DriveProvider,
-    record: CloudDriveUser,
+    account: CloudDriveUser | OpenListConfig,
     items: list[DriveCollectedFile],
     *,
     proxy: str,
     timeout: float,
 ) -> tuple[list[DriveResolvedFile], list[str]]:
+    if isinstance(account, OpenListConfig):
+        return await fetch_openlist_direct_links(
+            account,
+            items,
+            proxy=proxy,
+            timeout=timeout,
+        )
     if provider == PROVIDER_GUANGYAPAN:
         return await fetch_guangyapan_direct_links(
-            record,
+            account,
             items,
             proxy=proxy,
             timeout=timeout,
             fetch_streams=is_webapp_player_enabled(),
         )
     return await fetch_pikpak_direct_links(
-        record,
+        account,
         items,
         proxy=proxy,
         timeout=timeout,
@@ -269,15 +333,17 @@ async def _fetch_direct_links(
 
 async def _delete_temp_folder(
     provider: DriveProvider,
-    record: CloudDriveUser,
+    account: CloudDriveUser | OpenListConfig,
     folder_id: str,
     *,
     proxy: str,
     timeout: float,
 ) -> str | None:
+    if isinstance(account, OpenListConfig):
+        return await delete_openlist_folder(account, folder_id, proxy=proxy, timeout=timeout)
     if provider == PROVIDER_GUANGYAPAN:
-        return await delete_guangyapan_folder(record, folder_id, proxy=proxy, timeout=timeout)
-    return await delete_pikpak_folder(record, folder_id, proxy=proxy, timeout=timeout)
+        return await delete_guangyapan_folder(account, folder_id, proxy=proxy, timeout=timeout)
+    return await delete_pikpak_folder(account, folder_id, proxy=proxy, timeout=timeout)
 
 
 def _format_links_nodes(
@@ -455,6 +521,8 @@ async def jav_magnet_parse_cmd(bot: Bot, ev: Event) -> None:
         provider,
         account_or_err,
         raw_link,
+        owner_user_id=ev.user_id,
+        owner_bot_id=ev.bot_id,
         root_folder=target_folder,
         proxy=proxy,
         timeout=timeout,
@@ -503,6 +571,11 @@ async def jav_magnet_parse_cmd(bot: Bot, ev: Event) -> None:
             )
             if del_err is None:
                 deleted_temp = True
+                if isinstance(account_or_err, OpenListConfig) and not account_or_err.prefer_raw_url:
+                    warnings.append(
+                        "当前为 OpenList直链(/d/) 模式，临时目录删除后链接将失效；"
+                        "如需保留访问请关闭 openlist_auto_delete。"
+                    )
             else:
                 warnings.append(f"清理临时目录失败：{del_err}")
         else:
@@ -556,7 +629,11 @@ async def jav_magnet_fetch_cmd(bot: Bot, ev: Event) -> None:
         await bot.send(f"[JavUID] {selection}", at_sender=at_sender)
         return
 
-    account_or_err = await ensure_drive_session(session.owner_user_id, session.owner_bot_id, session.provider)
+    account_or_err: CloudDriveUser | OpenListConfig | str
+    if session.provider == PROVIDER_OPENLIST:
+        account_or_err = _read_openlist_config()
+    else:
+        account_or_err = await ensure_drive_session(session.owner_user_id, session.owner_bot_id, session.provider)
     if isinstance(account_or_err, str):
         await bot.send(f"[JavUID] {account_or_err}", at_sender=at_sender)
         return
@@ -635,7 +712,11 @@ async def jav_magnet_clean_cmd(bot: Bot, ev: Event) -> None:
         return
 
     proxy, timeout, _, _, _, _, _, _, _ = _read_provider_parse_config(session.provider)
-    account_or_err = await ensure_drive_session(session.owner_user_id, session.owner_bot_id, session.provider)
+    account_or_err: CloudDriveUser | OpenListConfig | str
+    if session.provider == PROVIDER_OPENLIST:
+        account_or_err = _read_openlist_config()
+    else:
+        account_or_err = await ensure_drive_session(session.owner_user_id, session.owner_bot_id, session.provider)
     if isinstance(account_or_err, str):
         await bot.send(f"[JavUID] {account_or_err}", at_sender=at_sender)
         return
