@@ -144,6 +144,7 @@ def _read_provider_parse_config(
 
 def _read_openlist_config() -> OpenListConfig | str:
     raw_base_url: object = JAV_CONFIG.get_config("openlist_base_url").data
+    raw_public_url: object = JAV_CONFIG.get_config("openlist_public_url").data
     raw_token: object = JAV_CONFIG.get_config("openlist_token").data
     raw_mount_path: object = JAV_CONFIG.get_config("openlist_mount_path").data
     raw_tool: object = JAV_CONFIG.get_config("openlist_offline_tool").data
@@ -152,6 +153,7 @@ def _read_openlist_config() -> OpenListConfig | str:
     raw_password: object = JAV_CONFIG.get_config("openlist_folder_password").data
     return build_openlist_config(
         base_url=raw_base_url if isinstance(raw_base_url, str) else "",
+        public_url=raw_public_url if isinstance(raw_public_url, str) else "",
         token=raw_token if isinstance(raw_token, str) else "",
         mount_path=raw_mount_path if isinstance(raw_mount_path, str) else "/115/JavUID",
         offline_tool=raw_tool if isinstance(raw_tool, str) else "",

@@ -213,8 +213,14 @@ CONFIG_DEFAULT: Dict[str, GSC] = {
         data="OpenList 配置",
     ),
     "openlist_base_url": GsStrConfig(
-        title="OpenList 服务地址",
-        desc="OpenList 或 AList 服务端地址（如 http://127.0.0.1:5244 或 https://pan.example.com，末尾不要带路径）",
+        title="OpenList 后端服务地址",
+        desc="插件后端调用 OpenList / AList API 的地址（可用内网地址如 http://127.0.0.1:5244，末尾不要带路径）",
+        data="",
+    ),
+    "openlist_public_url": GsStrConfig(
+        title="OpenList 公网访问地址",
+        desc="生成 /d/ 直链及供 WebApp 在线播放页访问的公网地址（如 https://pan.example.com，末尾不要带路径）；"
+        "留空则复用 OpenList 后端服务地址",
         data="",
     ),
     "openlist_token": GsStrConfig(

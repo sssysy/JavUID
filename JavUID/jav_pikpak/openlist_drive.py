@@ -5,7 +5,7 @@ import asyncio
 import posixpath
 from pathlib import Path
 from dataclasses import dataclass
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlparse, urlencode
 
 import httpx
 
@@ -43,6 +43,7 @@ class OpenListConfig:
     """OpenList / AList v3 连接与离线解析参数。"""
 
     base_url: str
+    public_url: str
     token: str
     mount_path: str
     offline_tool: str
@@ -138,9 +139,15 @@ def _join_openlist_path(parent: str, child: str) -> str:
     return normalize_openlist_path(posixpath.join(base, name))
 
 
+def _is_loopback_url(url: str) -> bool:
+    hostname = (urlparse(url).hostname or "").strip().lower()
+    return hostname in ("localhost", "127.0.0.1", "::1", "0.0.0.0")
+
+
 def build_openlist_config(
     *,
     base_url: str,
+    public_url: str = "",
     token: str,
     mount_path: str,
     offline_tool: str = "",
@@ -154,6 +161,15 @@ def build_openlist_config(
         logger.warning("[JavUID·OpenList] openlist_base_url 未配置或格式有误")
         return "磁力解析服务未就绪，请联系管理员。"
 
+    cleaned_public_url = public_url.strip()
+    if cleaned_public_url:
+        norm_public_url = normalize_openlist_base_url(cleaned_public_url)
+        if norm_public_url is None:
+            logger.warning("[JavUID·OpenList] openlist_public_url 格式有误")
+            return "磁力解析服务未就绪，请联系管理员。"
+    else:
+        norm_public_url = norm_url
+
     norm_token = normalize_openlist_token(token)
     if not norm_token:
         logger.warning("[JavUID·OpenList] openlist_token 未配置")
@@ -162,8 +178,14 @@ def build_openlist_config(
     cleaned_policy = delete_policy.strip()
     norm_policy = cleaned_policy if cleaned_policy in _VALID_DELETE_POLICIES else "delete_on_upload_succeed"
     prefer_raw = link_mode.strip() == _LINK_MODE_RAW
+    if not prefer_raw and not cleaned_public_url and _is_loopback_url(norm_public_url):
+        logger.warning(
+            "[JavUID·OpenList] 未配置 openlist_public_url 且后端地址为本机地址，"
+            "生成的 /d/ 直链与 WebApp 播放页可能无法被外部访问"
+        )
     return OpenListConfig(
         base_url=norm_url,
+        public_url=norm_public_url,
         token=norm_token,
         mount_path=normalize_openlist_path(mount_path),
         offline_tool=offline_tool.strip(),
@@ -555,10 +577,10 @@ class OpenListDriveClient:
         if self.config.prefer_raw_url:
             if raw_url:
                 return raw_url, ""
-            return _build_direct_d_url(self.config.base_url, norm_path, sign), ""
+            return _build_direct_d_url(self.config.public_url, norm_path, sign), ""
 
-        # 默认返回 OpenList /d/ 直链，由 OpenList 服务端处理 115 等网盘的 UA/代理策略
-        return _build_direct_d_url(self.config.base_url, norm_path, sign), ""
+        # 默认返回 OpenList /d/ 直链（使用公网访问地址），由 OpenList 服务端处理 115 等网盘的 UA/代理策略
+        return _build_direct_d_url(self.config.public_url, norm_path, sign), ""
 
 
 async def _query_task_state(
