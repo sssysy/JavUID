@@ -2,7 +2,7 @@
 
 <p align="center">
   <a href="ICON.png">
-    <img src="ICON.png" width="162" height="162" alt="CalabiyauUID">
+    <img src="ICON.png" width="162" height="162" alt="JavUID">
   </a>
 </p>
 <h1 align="center">JavUID 0.1.0</h1>
@@ -29,10 +29,9 @@
 
 ## 丨命令列表
 
-- 插件因功能较少，懒得写帮助菜单了，命令都在这下面
-
 | 命令 | 说明 |
 |------|:------:|
+| `jav帮助` | 查看插件帮助图 |
 | `jav登录` | 登录 JavDB 账号 |
 | `javpp登录` / `javpp状态` / `javpp刷新` / `javpp登出` | 扫码登录与管理 PikPak 账号 |
 | `javgy登录` / `javgy状态` / `javgy刷新` / `javgy登出` | 扫码登录与管理光鸭云盘账号 |

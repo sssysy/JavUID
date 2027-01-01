@@ -1,0 +1,189 @@
+{
+  "搜图与帮助": {
+    "desc": "以图搜番、番号磁力检索与插件帮助",
+    "data": [
+      {
+        "name": "搜图",
+        "desc": "上传图片识别番号（别名：识图 / 以图搜番 / 以图搜片）",
+        "eg": "搜图 [图片]",
+        "highlight": 6,
+        "need_ck": false,
+        "need_sk": false,
+        "need_admin": false
+      },
+      {
+        "name": "搜索",
+        "desc": "按番号或关键词查询影片详情与磁力（别名：搜车）",
+        "eg": "搜索 SSNI-242",
+        "highlight": 6,
+        "need_ck": false,
+        "need_sk": false,
+        "need_admin": false
+      },
+      {
+        "name": "帮助",
+        "desc": "显示 JavUID 插件帮助图",
+        "eg": "帮助",
+        "highlight": 6,
+        "need_ck": false,
+        "need_sk": false,
+        "need_admin": false
+      }
+    ]
+  },
+  "磁力解析": {
+    "desc": "离线缓存、目录查看、提取直链与清理",
+    "data": [
+      {
+        "name": "磁力解析",
+        "desc": "解析磁链/InfoHash/下载链接（支持 目录=<名> 临时指定目录）",
+        "eg": "cl解析 <链接>",
+        "highlight": 6,
+        "need_ck": false,
+        "need_sk": false,
+        "need_admin": false
+      },
+      {
+        "name": "磁力目录",
+        "desc": "查看或翻页当前缓存的磁力解析文件目录",
+        "eg": "cl目录 [页码]",
+        "highlight": 6,
+        "need_ck": false,
+        "need_sk": false,
+        "need_admin": false
+      },
+      {
+        "name": "磁力获取",
+        "desc": "按编号批量获取直链/在线播放地址（支持 1 2 或 1-3）",
+        "eg": "cl获取 1 2 / 1-3",
+        "highlight": 6,
+        "need_ck": false,
+        "need_sk": false,
+        "need_admin": false
+      },
+      {
+        "name": "磁力清理",
+        "desc": "删除当前磁力解析产生的云端临时目录或本地缓存",
+        "eg": "cl清理",
+        "highlight": 6,
+        "need_ck": false,
+        "need_sk": false,
+        "need_admin": false
+      }
+    ]
+  },
+  "JavDB 账号": {
+    "desc": "网页登录或 Cookie 导入",
+    "data": [
+      {
+        "name": "JavDB登录",
+        "desc": "获取网页登录链接（支持账号密码或 Cookie 导入）",
+        "eg": "登录",
+        "highlight": 6,
+        "need_ck": false,
+        "need_sk": false,
+        "need_admin": false
+      },
+      {
+        "name": "登录状态",
+        "desc": "查看当前 JavDB 登录账号与会话状态",
+        "eg": "登录状态",
+        "highlight": 6,
+        "need_ck": false,
+        "need_sk": false,
+        "need_admin": false
+      },
+      {
+        "name": "退出登录",
+        "desc": "退出 JavDB 登录并清除本地保存的 Cookie",
+        "eg": "登出",
+        "highlight": 6,
+        "need_ck": false,
+        "need_sk": false,
+        "need_admin": false
+      }
+    ]
+  },
+  "PikPak 账号": {
+    "desc": "扫码登录与管理 PikPak 网盘账号",
+    "data": [
+      {
+        "name": "PikPak登录",
+        "desc": "获取 PikPak 扫码登录二维码",
+        "eg": "pp登录",
+        "highlight": 6,
+        "need_ck": false,
+        "need_sk": false,
+        "need_admin": false
+      },
+      {
+        "name": "PikPak状态",
+        "desc": "查看 PikPak 登录账号与令牌有效期",
+        "eg": "pp状态",
+        "highlight": 6,
+        "need_ck": false,
+        "need_sk": false,
+        "need_admin": false
+      },
+      {
+        "name": "PikPak刷新",
+        "desc": "手动续期当前 PikPak 登录令牌",
+        "eg": "pp刷新",
+        "highlight": 6,
+        "need_ck": false,
+        "need_sk": false,
+        "need_admin": false
+      },
+      {
+        "name": "PikPak登出",
+        "desc": "退出 PikPak 登录并清除本地令牌",
+        "eg": "pp登出",
+        "highlight": 6,
+        "need_ck": false,
+        "need_sk": false,
+        "need_admin": false
+      }
+    ]
+  },
+  "光鸭云盘账号": {
+    "desc": "扫码登录与管理光鸭云盘账号",
+    "data": [
+      {
+        "name": "光鸭登录",
+        "desc": "获取光鸭云盘扫码登录二维码",
+        "eg": "gy登录",
+        "highlight": 6,
+        "need_ck": false,
+        "need_sk": false,
+        "need_admin": false
+      },
+      {
+        "name": "光鸭状态",
+        "desc": "查看光鸭云盘登录账号与令牌有效期",
+        "eg": "gy状态",
+        "highlight": 6,
+        "need_ck": false,
+        "need_sk": false,
+        "need_admin": false
+      },
+      {
+        "name": "光鸭刷新",
+        "desc": "手动续期当前光鸭云盘登录令牌",
+        "eg": "gy刷新",
+        "highlight": 6,
+        "need_ck": false,
+        "need_sk": false,
+        "need_admin": false
+      },
+      {
+        "name": "光鸭登出",
+        "desc": "退出光鸭云盘登录并清除本地令牌",
+        "eg": "gy登出",
+        "highlight": 6,
+        "need_ck": false,
+        "need_sk": false,
+        "need_admin": false
+      }
+    ]
+  }
+}
